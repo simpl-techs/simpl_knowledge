@@ -3198,6 +3198,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   anything else hashed into it must keep no set's order (Python orders a set of strings
   anew in each process, which once made every pass ask every claim again).
   `run.stage_list(stages_for, store, shards=)` gives the stages for their versions alone.
+  A claim with no name (no name of its own, no placeholder to borrow one from) gets no
+  resolution: the lanes take named mentions only (`cases.route`), so nothing runs for it.
+  `settle` records it as tried once it is due, counted `unnamed` (`claims.UNNAMED`); a
+  caller hands such a claim to `settle` with no resolution.
 - **No placeholder is a candidate** (`rules.CandidateCache`): a company of origin
   `placeholder` is a claim's stand-in, no identity, so no rule, scorer or judge ever answers
   it, for any mention. `CompanyResolver` drops a placeholder for a real row holding the same
