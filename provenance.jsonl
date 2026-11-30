@@ -961,3 +961,4 @@
 {"repo": "simpl-techs/simpl_core", "sha": "72c3e56384fe8f2031ed0890ea324ccc0b678fd8", "skill_name": "simpl_core", "plugin": "simpl_core-context", "plugin_version": "1.0.358", "timestamp": "2026-11-30T14:50:05.379548+00:00", "actor": "Len378"}
 {"repo": "simpl-techs/simpl_core", "sha": "f69388ffafb207096a988b7005f36017d1689edb", "skill_name": "simpl_core", "plugin": "simpl_core-context", "plugin_version": "1.0.359", "timestamp": "2026-11-30T14:50:21.536251+00:00", "actor": "Len378"}
 {"repo": "simpl-techs/simpl_core", "sha": "c4fb6f5de54cd66b0fcbbb72ec68f3fa43e33611", "skill_name": "simpl_core", "plugin": "simpl_core-context", "plugin_version": "1.0.360", "timestamp": "2026-11-30T15:59:07.779370+00:00", "actor": "Len378"}
+{"repo": "simpl-techs/simpl_core", "sha": "266277705a052879eacdf2a59134b8b6b0bb697f", "skill_name": "simpl_core", "plugin": "simpl_core-context", "plugin_version": "1.0.361", "timestamp": "2026-11-30T16:01:13.595693+00:00", "actor": "not-Karot"}
