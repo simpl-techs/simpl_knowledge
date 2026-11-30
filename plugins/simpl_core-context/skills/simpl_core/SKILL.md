@@ -3069,7 +3069,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   - else each side's own site: the crawl's stored pages (`CrawledSites`, the first
     `IDENTITY_PAGES`), or its landing page asked of the research API as a fetch
     (`HomePageFetches`: one page, internal, source type `entity_resolution`, purpose
-    `entity_confirm`; a refused fetch is asked again next pass), read for their structure only
+    `entity_confirm`; one fetch a site and week, so a pass on a later night of the week
+    reads what an earlier pass asked; a refused fetch is asked again next pass), read for
+    their structure only
     (`page_keys`: links and schema.org `sameAs`). `compare_sites`: both sides pointing at
     each other (a home that moved to the other's site, a declared page) is one company, and
     so is a site declaring the page of a row with no site of its own (it has nothing to
@@ -3085,8 +3087,16 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `CompanyPlacementService.resolve_or_create` (resolved again under the key locks; origin
   `entity_resolution`; recorded resolved in the claim ledger, so a key never creates twice).
   Only while the stage's switch is `on`, and only for a consumer whose policy creates
-  (today company-from-domain's claims): `run_stages` skips a stage marked `creates` under
-  any other policy, and the fixer's dry run never runs one. A name never creates.
+  (company-from-domain's requests, and every source in the worker's claims pass,
+  `claims.pass_policy`): `run_stages` skips a stage marked `creates` under any other
+  policy, and the fixer's dry run never runs one. A name never creates. A claim's mention
+  stands on its placeholder, whose key the claim's own ledger row holds: the stage makes
+  that placeholder the real row (`resolve_or_create(stand_in=)`, origin
+  `entity_resolution`), keeping its id, leads and connections (a blocklist's hold among
+  them), and resolves the claim to it, with nothing merged. Its answer names the stand-in,
+  so it is never applied: `create.made_real(resolution)` reads it, the settlement counts
+  it `created`, and `created_pairs` still asks stage 8 about it beside each older row of
+  its name.
 - **Name stages by consumer** (`resolution.claims.NAME_STAGES`, 2026-11-23): a consumer that
   matches by name runs by default only the name stages with a counterpart in its matching
   before entity resolution; `rule.dominant_row` and `stage.stored_name` had none and act
@@ -3137,9 +3147,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   evidence are its mention's `Mention.excluded`: no stage's answer names one and none is
   a candidate (`stages.never_it`). `PendingClaims.believed()` reads the believed claims;
   a believed row gone from the registry ends its belief on the next read.
-- **The pass's policy** (`claims.pass_policy(policy)`): a source of `BELIEVED_BY_NAME`
-  (`crm_blocklist`) is also resolved by the name rules and the judge in the worker's
-  claims pass, as beliefs; its requests keep `claim_policy` (keys alone).
+- **The pass's policy** (`claims.pass_policy(policy)`): every source creates in the
+  worker's claims pass (stage 9, while `stage.create` is on); a source of
+  `BELIEVED_BY_NAME` (`crm_blocklist`) is also resolved by the name rules and the judge
+  there, as beliefs; its requests keep `claim_policy` (keys alone).
   `crm.flow.blocklist_holds.BlocklistHolds(switches)` is the blocklist's `BeliefHolds`:
   while a claim believes a row, the scope's seller gets a claimed placeholder connection
   on it at Not In Target (recorded as `held_out_connection_id`), unclaimed when the
