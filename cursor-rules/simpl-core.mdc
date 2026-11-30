@@ -5688,6 +5688,13 @@ await posts.build_index("vector")            # sections of a declared vector or 
     service neither copies the full vector to its disk nor returns it
     (`LiveDataset.columns` leaves it out, so a request naming it is refused). A caller
     that wants it reads the row store by key (`Dataset.get(keys, columns)`).
+    - It is stored in a data file of its own in every fragment (`row_store.apart`), which
+      simpl_seek's mirror leaves in the bucket (seek 0.1.7 or later). Every commit and
+      compaction writes it so, in its one commit. Rows stored before, and what a release
+      without it still writes that compaction does not reach, are filed apart by
+      `Dataset.file_apart()` until `rows_left` is 0, a part a call (`FiledApart`), the
+      lease held for each commit alone; every index is kept. A table's
+      `DatasetHealth.apart_shared_rows` says what is left (a figure, not a problem).
   - A new table has them from the start. A table that holds rows takes them in place:
     `Dataset.add_computed_columns()` (Lance records the columns, no data is written),
     then `Dataset.fill_computed()` until `rows_left` is 0, a part a call, the lease held
