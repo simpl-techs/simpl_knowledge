@@ -80,12 +80,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   ledger `sales.website_facts_search_index`, migration 170, which also added version 1's
   `row_store.dataset_configs` row; 197 adds version 2's for the column drops, which took
   nine site fields out of simpl_core's website facts `SITE_FIELDS`, and turns version 1
-  off; 212 adds version 3 `maintained` and 213 makes it active, both authored and not
-  applied: README "Website facts version 3"; from 2.5.414 the deployment names
-  `website_facts:3` for the fill, until the deploy after 213; a named `dataset` with
-  no `row_store.dataset_configs` row is refused, so 2.5.414 merges only after 212;
-  the fill sets the ledger's `source_hash` to `'cleared'` before its sweep, so every
-  site is marked again, a gone one as gone). Each run follows finished `website_signals` jobs
+  off; 212 adds version 3 `maintained` and 213 makes it active, both applied: version 3
+  is active since 2026-11-30 09:11 UTC (README "Website facts version 3"); from 2.5.414 until 2.5.423
+  the deployment named `website_facts:3` for the fill, and 2.5.423 removes it; a named `dataset` with no `row_store.dataset_configs` row is refused). Each run follows finished `website_signals` jobs
   (`scraping.extraction_jobs`) from where the last one stopped, and indexes until the
   queue is empty (at most 10 follow rounds a run). The follow pass starts at "now", so
   the website facts sweep (every site by host, fingerprinted again) is what fills it the
@@ -256,7 +253,10 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `opportunity.icp_spec` / `opportunity.signal_spec` (migration 095), added with
   `python -m simpl_flow.pipelines.opportunities_v2 spec-add`, which first runs
   simpl_core's save check (`check_condition`) on every website facts condition in the
-  definition and stores nothing when it refuses one (2.5.401). Query texts are embedded
+  definition and stores nothing when it refuses one (2.5.401); the reason-to-contact rule
+  (one tier-1 problem family or two together, unless a stack condition) applies only to
+  a signal whose whole `when` is one website facts condition, never to an ICP's
+  candidates, fit or exclude parts or a part of a composite signal (2.5.423). Query texts are embedded
   with `NEBIUS_API_KEY`; nothing goes to Zilliz. The lake reads through DuckDB's `lance`
   extension, which the image installs (`DUCKDB_EXTENSION_DIRECTORY`). Plan and status:
   `docs/knowledge-graph-matchers-plan.md`.
