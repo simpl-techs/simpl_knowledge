@@ -2536,6 +2536,12 @@ consults the company, and can return someone employed elsewhere.
   a host match is only accepted against a candidate with no LinkedIn identity
   of its own.
 
+`resolve(claim, excluded=...)` and `resolve_batch(claims, excluded={key: ids})` name the
+rows a claim is never matched to, such as a pending claim's own placeholder, which carries
+the claim's LinkedIn page. Every strategy looks past them, so a strategy that finds only
+those rows decides nothing and the next one runs. Entity resolution's stage 2 passes each
+mention's `stages.never_it`, and stage 9 the claim's placeholder.
+
 A company nobody has yet is stood in by `CompanyPlacementService.resolve_or_placeholder`
 (a placeholder keyed by domain, then LinkedIn page, then name, recorded in the claim
 ledger); never write a `sales.company` row inline. Placement holds
@@ -3094,10 +3100,13 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   stands on its placeholder, whose key the claim's own ledger row holds: the stage makes
   that placeholder the real row (`resolve_or_create(stand_in=)`, origin
   `entity_resolution`), keeping its id, leads and connections (a blocklist's hold among
-  them), and resolves the claim to it, with nothing merged. Its answer names the stand-in,
-  so it is never applied: `create.made_real(resolution)` reads it, the settlement counts
-  it `created`, and `created_pairs` still asks stage 8 about it beside each older row of
-  its name.
+  them), and resolves the claim to it, with nothing merged. Not while a real row holds the
+  claim's site under another LinkedIn page and the claim's own page was never read to an
+  id (`claim_pages`): the placeholder may stand for that row, so nothing is made and the
+  claim stays pending. Its answer names the stand-in, so it is never applied:
+  `create.made_real(resolution)` reads it and the settlement counts it `created`.
+  `created_pairs` asks stage 8 about a created row beside each older row of its name only
+  in a lane worker's run, not in the claims pass.
 - **Name stages by consumer** (`resolution.claims.NAME_STAGES`, 2026-11-23): a consumer that
   matches by name runs by default only the name stages with a counterpart in its matching
   before entity resolution; `rule.dominant_row` and `stage.stored_name` had none and act
