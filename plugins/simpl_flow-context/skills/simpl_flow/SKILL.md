@@ -201,10 +201,13 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     that held rows before them, adds the columns the row store computes itself
     (simpl_core `DatasetSpec.computed`: each kind's vector cut to its queries' width,
     `vector_1024` or `vector_512`, which its vector index is on, and the posts'
-    `has_company`), fills them a part a commit while writers go on, checks them by
-    value, then builds that vector index as one section. Run it once per dataset,
+    `has_company`), fills them a part a commit while writers go on, files the full
+    vector apart (`Dataset.file_apart`: each fragment's 4,096-component vector in a data
+    file of its own, which the query service's mirror leaves in the bucket), checks them
+    by value, then builds that vector index as one section. Run it once per dataset,
     smallest first, only after every writer and maintenance of the dataset runs a
-    release that declares the columns. A release that does not still writes the table
+    release that declares the columns, and maintenance one that keeps the vector apart
+    (2.5.427 or later: an older compaction merges it back). A release that does not still writes the table
     and leaves rows without them: the check fills those rows and fails the dataset
     before its index (redeploy, then run again). Until it ends the query service answers
     `index_not_ready` for the dataset's searches by meaning.
