@@ -5011,7 +5011,7 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   requests) 28% of the final pages were stored by 10 s, and three requests had none.
 
 - **Submit** (`submit_research`, `submit_fetch`, `submit_crawl`, `submit_search`,
-  `submit_profile_read`): one
+  `submit_profile_read`, `submit_company_people_search`): one
   transaction each, which returns an `Admission` (`request_id`, `kind`, `status`,
   `outcome`, `retry_after_s`, `pages_due_at`, `deadline_at`, and for `fresh` `fresh_until`:
   the done run's `finished_at` plus the policy's `freshness_days`) or raises
@@ -5050,7 +5050,22 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   `crawl`: an active crawl policy, `book_probe` for the book discovery run's probes; the
   request pins its version, whose `scraper_policy` the drainer seeds under once
   simpl_scraping reads it), `SearchSpec(queries, engines,
-  timelimit)`. URLs must be http or https with a host. No text a request carries (key,
+  timelimit)`, `CompanyPeopleSearchSpec(company_id, keywords, seat_user_id)` (the people
+  at a company in 1 to 5 roles, under the active `company_people_search_linkedin`: LinkedIn's
+  People tab search on the seller's own seat, one page per keyword, never retried; the
+  company must hold a numeric `company_linkedin_id` (else `no_company_linkedin_id`), whose
+  People tab is the request's `url`; the seat is required, checked as a person research's;
+  `seat_searches_spent`, the whole submit refused, when the seat's People tab searches since
+  the UTC day began (every caller's), the keywords its open searches have not sent and this
+  request's would pass the policy's `max_searches_per_seat_per_day` (counted under the
+  seat's search lock; `limit.cap - limit.used` fit now, `limit.retry_at` the next UTC
+  midnight); no join or reuse: a new key is a new search; a retry compares the company and
+  keywords, in order. Its read, `CompanyPeopleSearchRead`, names each keyword `pending`,
+  `answered` with the `sales.lead` ids its page listed, or `failed` with its reason, from
+  the `keyword_searched` events the research worker writes as each keyword's row ends; the
+  request ends `done` (one keyword answered at least), `failed` or `timed_out`, and once it
+  ended a keyword with no event reads `failed` with the request's end, `timed_out`). URLs must be http
+  or https with a host. No text a request carries (key,
   topic, query, word to exclude, URL) may hold a control character (`NO_CONTROL_CHARACTERS`
   in `policy.py`; a query's tabs and newlines are folded to spaces first).
 - **Order** (`admission.py`): lock the budget bucket (policy kind and customer, or
