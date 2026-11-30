@@ -6470,6 +6470,8 @@ indexer = website_facts_indexer(db, dataset=facts_dataset)  # website_facts_data
 await indexer.run_batch(batch_size=500)
 
 errors = await check_condition(db, condition)       # before ANY save; [] = valid
+errors = await check_condition(db, condition, hook=False)  # a preview: no reason-to-contact rule
+family_listing(await family_rules(db))               # the enabled families + the rule, for agents
 # A signal on an ICP: check_condition, then the ICP's company filters (simpl_api's save rule)
 errors = await website_facts_signal_errors(db, filter_json, icp_id=icp_id)
 condition_in_words(parse_condition(condition))       # "sites running PHP past end of life"
@@ -6579,18 +6581,41 @@ shown = await website_facts_evidence(db, parse_condition(condition), list(found.
     part's order. `condition_key`, `condition_in_words` ("sites with all of the problem
     families old platform and dated") and the DSL's `WebsiteFacts.families` know the part
     (an unset one is left out of the dump, so `spec_hash` of a spec without families is
-    unchanged). No error message names `families` to whoever writes a condition until
-    the reason-to-contact rule is switched on.
+    unchanged). Parse errors offer `families` first (`_OFFERED_PARTS`), and their
+    examples hold placeholders, never a family's key (`list_website_fact_families`).
   - **`check_condition` refuses a families part until the index served has a
     `families` column** (the active `website_facts` row of `row_store.dataset_configs`,
     read through `served_shape(db)`, kept a minute): "families: a signal cannot ask for
     problem families yet: the website facts index served now (version 2) does not hold
-    the sites' problem families, ...". The shape is read first; while it refuses, nothing
+    the sites' problem families, so the matchers could not run it; save it once the index
+    version that holds families is served". The shape is read first; while it refuses, nothing
     about families is read. From 0.8.532 version 3's spec holds `families`, so the move of
     the active row to version 3 lifts the refusal with no further release (0.8.530 alone
     cannot: its version 3 has no such column). Once served, a name that is not an enabled
-    family is refused, with its spelling. The reason-to-contact rule is **not** applied by
-    any save path yet.
+    family is refused, with its spelling.
+  - **The reason-to-contact rule** (L1, 0.8.573): once the index served holds families,
+    `check_condition` refuses a condition that rests on no family: it needs a `families`
+    part naming only tier-1 families or with `min` 2 or more, unless it is a stack
+    condition (technology names or categories only, none a family names on its own as a
+    problem, such as Adobe Flash in `dated`). The refusal gives both ways with examples
+    and names every enabled family with its tier. It is judged only once every family
+    name is enabled (it needs their tiers). While the index served has no families
+    column (before the switch, or after a rollback) the rule is not applied, since no
+    matcher could run what it asks for; each save it is skipped for logs
+    `website_facts.reason_to_contact_rule_skipped` with the version served, or "none"
+    when no active row is visible (a login that cannot see the active row past row level
+    security reads none too). It is a rule of the save only: a signal saved
+    before keeps matching as it is (no matcher applies it), but saving it again, such as
+    an edit through simpl_api, runs it: an edit of a saved one-fact signal is refused
+    until it is rewritten onto families. `hook=False` leaves the rule out, for a preview
+    of a draft that is not saved (simpl_api's preview route); every save and proposal
+    path keeps the default. `REASON_TO_CONTACT_RULE` is the rule in words;
+    `family_listing(rules)` is the enabled families (key, label, tier, description,
+    strongest first), the technologies they name on their own as problems
+    (`problem_technologies`: `kind`, `value`, `family`) and the rule, what an agent's
+    families tool answers, so no prompt
+    names a family that may be switched off (`listed_families(rules)` is how a refusal
+    lists them).
   - `family_rules(db)` (kept a minute) loads the enabled rows into `FamilyRules`; a row
     whose members do not all parse is refused whole and logged
     (`website_facts.family_refused`). Members are conditions in the signal grammar parsed
@@ -6598,13 +6623,13 @@ shown = await website_facts_evidence(db, parse_condition(condition), list(found.
     (`home_page_kind`, the risk `missed_security_release`, the op `is_null`); a seller's
     condition naming one is refused. `judged_rows(sources)` builds a site's rows with
     those internal facts; `FamilyRules.held(rows, today=)` the families it holds.
-  - Rules as functions, for the release that switches them on: `hook_refusal(condition,
-    rules)` / `hook_eligible` (one tier-1 family, or at least 2 families), and
-    `is_stack_condition` / `stated_problems` (a condition that only names technologies
-    needs no family, unless a family names one of them on its own as a problem, such as
-    Adobe Flash in `dated`).
-  - Callers of `check_condition` with a families part need SELECT on
-    `sales.website_fact_families` and `row_store.dataset_configs` too.
+  - The rule as functions: `hook_refusal(condition, rules)` / `hook_eligible` (one
+    tier-1 family, or at least 2 families), and `is_stack_condition` / `stated_problems`
+    (a condition that only names technologies needs no family, unless a family names one
+    of them on its own as a problem).
+  - Every caller of `check_condition` needs SELECT on `row_store.dataset_configs`, and
+    once families are served SELECT on `sales.website_fact_families` too (the rule reads
+    them for every condition, not only a families part).
 
 - **The condition** (a signal filter's condition, `collection: "website_facts"`; every
   part given must hold, at least one):
@@ -6650,10 +6675,12 @@ shown = await website_facts_evidence(db, parse_condition(condition), list(found.
     signals left unrestricted keep the best 1,024 matches by relevance score; website
     facts have no score, so an unrestricted signal would match every passing site
     (tens of thousands, possibly) on every run.
-- **`check_condition(db, condition) -> list[str]`**: the one check every save path
-  calls (simpl_api routes and wizard, the chat agent's re-plan, the background agent's
-  proposals, an approved proposal). First the format (`parse_condition`: the grammar
-  in code), then the values against the data, none of them copied into simpl_core;
+- **`check_condition(db, condition, *, hook=True) -> list[str]`**: the one check every
+  save path calls (simpl_api routes and wizard, the chat agent's re-plan, the background
+  agent's proposals, an approved proposal); `hook=False` only for a preview. First the
+  format (`parse_condition`: the grammar in code), then the values against the data,
+  none of them copied into simpl_core, then the families and the reason-to-contact rule
+  (above);
   the reads it needs run at once:
   - technology names: `sales.website_technology`, index probes on every check, and
     spellings for the first 5 unknown names from one more statement (a loose index
@@ -7714,10 +7741,10 @@ An ICP's required company questions (simpl_api's feature check, `sales_view.icp_
 
 ### Signal proposals (`icp_signal_create`, 0.8.322)
 
-The Sales Domain agent proposes website facts signals for an ICP (`icp_signal_propose`; `list_website_technologies` spells names and categories; the skill `website-facts-signal-proposals` says when and how). A signal is saved only after a person approves it, whatever the seller's HITL setting (Len, 2026-11-04).
+The Sales Domain agent proposes website facts signals for an ICP (`icp_signal_propose`; `list_website_technologies` spells names and categories; `list_website_fact_families` (0.8.573) lists the enabled problem families with their tiers and the reason-to-contact rule, read from `sales.website_fact_families` through `family_rules` and answered as `family_listing`, one database read of the run's budget; the skill `website-facts-signal-proposals` says when and how, and names no family, since families are switched on and off without a release). A signal is saved only after a person approves it, whatever the seller's HITL setting (Len, 2026-11-04).
 
 - **Off by default.** The tool works only in a daily review or a manual run (`icp_signal_tools.proposes_in`, the production triggers) of a seller whose row switches it on: `sales.user.outreach_prefs` `{"sales_domain_signal_proposals": true}` (`outreach_prefs.signal_proposals_enabled`, read into `SalesDomainV2Deps.signal_proposals` by `build_operator_deps`). Any other trigger, `icp_validation_review` included, answers `switched_off`, and the prompt mentions signals only in a daily review or manual run with the switch on. Switch a seller on with `UPDATE sales."user" SET outreach_prefs = COALESCE(outreach_prefs, '{}'::jsonb) || '{"sales_domain_signal_proposals": true}'::jsonb WHERE id = '<user id>';` (a production write).
-- **Before queuing**, in order: the checks a simpl_api save runs for the kind (`search.website_facts.website_facts_signal_errors`); a signal the ICP already has (enabled or not) is refused; a signal proposal already waiting on the ICP comes back `already_pending` unless this one supersedes it; then the preview (`open_website_facts_preview`, up to 20 s) counts the ICP's companies it matches. A complete count of none is not queued; a count cut short by its time budget is queued as partial (`count_note`, `matches.cut_short`).
+- **Before queuing**, in order: the checks a simpl_api save runs for the kind (`search.website_facts.website_facts_signal_errors`, the reason-to-contact rule included once families are served, `preview=true` too; approving runs them again, so a proposal queued before the rule applied is refused on approval unless it meets it); a signal the ICP already has (enabled or not) is refused; a signal proposal already waiting on the ICP comes back `already_pending` unless this one supersedes it; then the preview (`open_website_facts_preview`, up to 20 s) counts the ICP's companies it matches. A complete count of none is not queued; a count cut short by its time budget is queued as partial (`count_note`, `matches.cut_short`).
 - **Limits:** one signal proposal waits per ICP (the ICP is the target, as for every ICP proposal); one is queued per run and three `preview=true` calls are allowed per run (daily review and manual; `no_novelty_daily_review` and `tactical_observation_only` have none).
 
 Payload, as the dashboard reads it:
