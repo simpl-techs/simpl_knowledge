@@ -5672,6 +5672,11 @@ await posts.build_index("vector")            # sections of a declared vector or 
   column holds a value. The store fills them at every commit from the row it is given:
   **no writer sends them**, and they are outside the input schema and the fingerprint,
   so declaring one is no new dataset version.
+  - **The vector a `NarrowedVector` is cut from is kept apart** (`DatasetSpec.kept_apart`,
+    e.g. `("vector",)`): searches read the narrowed column and its index, and the query
+    service neither copies the full vector to its disk nor returns it
+    (`LiveDataset.columns` leaves it out, so a request naming it is refused). A caller
+    that wants it reads the row store by key (`Dataset.get(keys, columns)`).
   - A new table has them from the start. A table that holds rows takes them in place:
     `Dataset.add_computed_columns()` (Lance records the columns, no data is written),
     then `Dataset.fill_computed()` until `rows_left` is 0, a part a call, the lease held
