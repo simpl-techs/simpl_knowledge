@@ -2111,6 +2111,27 @@ add_alert_rules(
   success and `{"type", "message", "expected"}` on failure; a failed write alerts as
   `agent_framework.step_recorder.write_failed` and the recorder keeps writing. Delete a
   step recorder of your own.
+- **Saved stage inputs and stage replay.** Name a `subgraph` node in
+  `NodeCoordinator(record_stage_inputs=frozenset({(pipeline_id, node_id)}))` (empty by
+  default; a setting in your code, not a policy field) and each time it runs it saves
+  what its stage starts from: the whole surface, the projection its nodes inherit, the
+  inputs envelope, the scope and the walk's root pipeline, in
+  `agent_framework.stage_input_snapshots`, one row per node run, deleted after 30 days.
+  Apply the table's migration before you turn it on. Nothing is saved while audit is off
+  or under a node run with no row; a failed save alerts as `agent_framework.stage_inputs.write_failed` and
+  the walk goes on. `open_stage_replay(db, node_run_id=..., config_key=...,
+  config_version=...)` pins any version, active or not, and `await replay.walk(**wiring)`
+  walks the stage alone from the saved inputs; close your resolvers over
+  `replay.ephemeral_memory.surface` and build `llm_client_resolver` for
+  `replay.entry.loader`. A pending version this simpl_core cannot read is refused before
+  it is resolved, so it is never stored `failed`. A replay records no stage (the setting is
+  pinned empty), skips the node cache and data-sink nodes, marks no prompt version
+  executed, books its model spend under `sub_process = 'stage_replay'`, and refuses a
+  snapshot recorded under another config key; your memory coordinator, sandbox host and handler fallback must
+  write nothing. Replays write under `correlation_id` and
+  `pipeline_run_id` starting with `replay:` (`REPLAY_ID_PREFIX`): leave them out of
+  production counts. A resolver that reads the database still reads today's rows.
+  Details: `docs/agent_framework/11-operating-it.md#saved-stage-inputs`.
 - **Shared dedup.** The framework installs the Postgres dedup store itself on its first
   walk with a database (a `DbNodeRunRecorder`), once per notifier, so a recurring
   failure is one thread across flow runs; `configure_alerting(shared_dedup=False)` opts
