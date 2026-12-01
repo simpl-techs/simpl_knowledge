@@ -302,8 +302,9 @@ The row store's query service (simpl-techs/simpl_seek, its own machine) answers 
 
 Once a customer finishes onboarding, SimpL activates the account, saves its first ICP (the
 customer's chat agent builds it in the `first-icp` staff thread) and sends its first shortlist
-round, with no staff step. A "start" answer on round 1 with no note to apply starts them too;
-staff come in for notes and from round 2. Per onboarding card:
+round, with no staff step. A "start" answer on round 1 starts them too: with notes, SimpL
+first saves what the feedback round prepared from them (ENG-1370); staff come in for notes
+that change does not answer, and from round 2. Per onboarding card:
 
 - `PUT /api/v1/admin/onboarding/start-review` with `session_id` (a standalone signup) or
   `customer_setup_id`, and `review`: `auto` or `manual`. A session of a setup sets its setup.
