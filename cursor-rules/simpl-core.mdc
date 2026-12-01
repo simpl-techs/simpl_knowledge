@@ -2954,7 +2954,11 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `MergeProof`, `EntryPath`, `ProofKind`) is two entry points that collide (different
   keys, no shared link or source, one path of keys), the same page on both rows, a
   placeholder's own key (`KEY_LOOKUP`), one pointer (`ONE_POINTER`: a site's path to the
-  page it declares, stage 8 under `stage.match.one_way`), or a team's namesake. An answer
+  page it declares, stage 8 under `stage.match.one_way`), a team's namesake, or a person
+  anchor (`PERSON_ANCHOR`: a person's path and a name-only claim's name, from
+  `claim_people`). A kind in `merge_proof.OPT_IN_KINDS` (the person anchor) merges only
+  once `merge.<kind>` is `on`: with no switch row it is held (`KIND_NOT_ON`), while every
+  other kind merges until something stops it. An answer
   is never a proof: `ProofKind.DECISION` is refused as malformed (`NOT_A_PROOF`). An
   ended `same` link refuses the merge; a merge the journal refuses is held in
   `resolution.held_match` ("matched, not merged"); either way a trusted `same` link is
@@ -3201,6 +3205,29 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   merges one id under two page names (`Side.page_id`, reason `same_page_id`, a
   `SAME_PAGE` proof on `id:<id>`). Unconfirmed it is `Grade.CONSUMER` and nothing reads
   it. It merges nothing by itself.
+- **The claim's people** (`resolution.claim_people.ClaimPeople(db, door, reads).run(now=,
+  run_id=)`): a pending claim with a placeholder and no site and no page (a name alone)
+  is read through the real people tied to its placeholder (a seller's connection on it,
+  or a lead placed at it) and the real companies they work or worked at (their own
+  company, their `sales.lead_experience` positions; never a placeholder or a person's
+  stand-in). Exactly one such company whose name's main key is the claim's and that
+  carries a key goes to the merge door on a `PERSON_ANCHOR` proof (held until
+  `merge.person_anchor` is `on`), and its key is a `FoundKey` graded `Grade.PERSON`,
+  never the claim's own; two or more make nothing. A person with a profile and no
+  position on file is read first: `reads` is `ResearchProfileReads(requests, caller=)`
+  (`submit_profile_read`, no customer, no seat, one request a person and week), and the
+  claim waits, recording nothing, until the read ends. A person's email domain counts too
+  when it is a company's (`website_host`): a real company on it is the claim's when its
+  name, or the domain's own name (`label_agrees`: `acme` of `acme.it`), is the claim's,
+  a `person_anchor` pair like the others. When no real company holds that domain, the
+  domain's own name is the claim's and no real company anywhere carries the claim's
+  name or the domain's (`namesake_keys`, on the registry's `ix_company_name_joined`),
+  the placeholder becomes the company on the domain
+  (`CompanyPlacementService.make_real_on_site`, which also refuses when the resolver
+  finds anything on the site), only once `stage.create.person_domain`
+  (`CREATE_ON_PERSON_DOMAIN`) is `on` for the claim's segment; off, the claim is
+  counted `domain_create_held`. A held outcome records no run, so the claim is read
+  again each night and a switch turned on acts on the next pass.
 - **What is owed** (`resolution.owed`): `owed_report(db, now=)` counts the beliefs by
   consumer and age, the rungs each still owes and the oldest unpaid one, refutations,
   retirements, held-out rows and the merges by proof kind with their undos;
@@ -3793,10 +3820,15 @@ result = await merges.undo(merge_id, by="admin:<uuid>")  # UndoResult; .report()
 `merge` raises `MergeNotReversible(reasons)` and changes nothing when the merge would
 drop or fold anything: a reference row that would collide with one of the target's, an
 owner with a conversation on both companies, more than one placeholder lead on a side,
-the source's placeholder lead referenced by anything (it would be merged, not deleted),
+two placeholder leads the journaled lead merge would not join (the same seller connected
+on both),
 a pending LinkedIn enrichment request on both, or a reference table with rows to move
 and no primary key. Putting those back would replay what their triggers did when the
-rows were made, so they are left to `CompanyMergeService` and a person.
+rows were made, so they are left to `CompanyMergeService` and a person. When something
+points at the source's placeholder lead (a blocklist's connection holding the company
+out), `merge` first joins it into the target's through `ReversibleLeadMerge` (proof kind
+`reversible_merge.COMPANY_LEADS`), so what pointed at it lands on the target, and `undo`
+undoes that lead merge last (`UndoResult.lead_merges_undone`).
 
 `undo` runs once (`ValueError` "was undone"), and refuses whole when the source's id is
 taken again ("exists again"). It gives the target back the fields it took, each only
