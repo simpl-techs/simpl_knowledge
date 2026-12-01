@@ -126,6 +126,10 @@ A seller connects any mailbox that is not Gmail or Outlook: address first, then 
   - A pause reads `{id, session_id, customer_setup_id, reason, note, recontact_on, recontact_due, paused_at, paused_by_email, resumed_at, resumed_by_email, resume_cause: staff|customer_returned|call_booked|colleague_request, customer_id, account_switched_off}`.
   - `GET /admin/onboarding/pipeline` items carry `pause` (null when not on hold). A card on hold keeps its `stage`, has `our_move: false` and no `next_reminder`, and shows however long ago it went live.
   - Approve-for-activation, approve-agent-access, finalize-async, `customer-setups/from-session` and setup finalize answer 409 on a card on hold.
+- Staff notes on onboarding cards (admin, ENG-1373; staff only, never shown to the customer):
+  - `POST /api/v1/admin/onboarding/notes` `{session_id | customer_setup_id, body}` (1-1000 characters, trimmed) returns 201 with the note; 404 when the card is gone, 409 for a session that belongs to a setup (note the setup), 422 for a blank body or both ids. `DELETE .../notes/{id}` returns 204 (404 when gone). No edit. Closed to staff agents.
+  - A note reads `{id, session_id, customer_setup_id, body, created_at, created_by_email}`.
+  - `GET /admin/onboarding/pipeline` items carry `notes`, newest first, with those of the cards a card carries: a request its setup took over, a colleague folded into the customer's card. Empty until migration `20261201160000_onboarding_note.sql` runs.
 - Staff edits `PATCH /api/v1/admin/onboarding/sessions/{id}/profile|company|questionnaire|icp` change only the fields sent:
   - a blank LinkedIn clears it;
   - the questionnaire is merged one level deep into their answers;
