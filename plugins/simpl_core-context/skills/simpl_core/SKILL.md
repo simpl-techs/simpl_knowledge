@@ -3748,7 +3748,11 @@ sale. Email sync creates leads only on a thread a connection already holds, for
 people at the lead's own company (`services/email/thread_people.py`); elsewhere
 `ConversationService.upsert_participants` links a participant to the lead
 `LeadPlacementService.resolve` finds (writing nothing) and leaves anyone else
-`participant_type=2`, unlinked. Standing a placeholder in at sync for any sender
+`participant_type=2`, unlinked. A CRM contact (`crm_entity_onboarding.upsert_contact_lead`,
+on a pull or a link) is placed the same way, with the customer's scope, a dummy lead never
+answering and an address several leads hold left for review (`refuse_shared_email`); a
+contact with a name only gets a stand-in of the CRM's origin keyed by the contact.
+Standing a placeholder in at sync for any sender
 made a lead of every notification, receipt and newsletter sender before anything
 had read them. Automated mailboxes
 (`is_automated_address` — `noreply@`, `bounce@`, `mailer-daemon@`) are never
