@@ -52,6 +52,7 @@ This skill is **always-on**. It covers where code lives and how it composes. The
 - **Search before adding** a query, model, service or integration (`coding-standards`). Check whether the shared layer already exposes the same data or behavior; across the org, search the catalog with `internal-libraries-awareness`.
 - **One mechanism per fact.** When the same data is queried via two or more mechanisms, consolidate on one: parallel paths to the same fact are a smell.
 - **Do not reimplement what the database already exposes.** If a view, function or RPC returns the result, query it directly instead of replicating the joins in code.
+- **Never match, create or merge companies or leads in your own code.** Call simpl_core's resolution service (`simpl_core-context`, section *Entity deduplication*): `ResolutionService` to find or place a mention, placement for a row nobody has yet, the merge door to merge two rows. A name or `ILIKE` lookup that picks a row, an `INSERT` into `sales.company` or `sales.lead` from a mention, or a merge outside the journal is a second matcher.
 - **No grab-bag utility modules.** Cross-cutting helpers (retry, sanitization, time, logging) live in named, single-purpose modules. Split a `utils.py` by domain once it grows beyond a handful of cohesive functions.
 
 ## API surface
