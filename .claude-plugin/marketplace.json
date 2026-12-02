@@ -62,7 +62,7 @@
       "name": "simpl_sales-context",
       "source": "./plugins/simpl_sales-context",
       "description": "Integration context for SimpL Sales (`simpl_sales`): sales schema, Supabase patterns, safe DB migrations. Auto-synced from simpl-techs/simpl_sales.",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "keywords": [
         "simpl_sales-context",
         "simpl-sales",
