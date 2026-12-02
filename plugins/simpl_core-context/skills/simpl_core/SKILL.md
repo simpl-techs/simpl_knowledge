@@ -2823,7 +2823,11 @@ resolutions = await run_stages(stages, mentions, switches=board, policy=policy,
     request, `IndexEmployerPeople(store)` for a worker); two are candidates.
   - `PipelineMatchStage(session)` (`rule.pipeline_match`): the one lead the customer's
     seats work, by first and last name at that company or the work address's site
-    (`resolution.pipeline_match.find_pipeline_lead`).
+    (`resolution.pipeline_match.find_pipeline_lead`). A `call_attendee` or
+    `calendar_guest` mention is a booking: a same-named lead the customer is in touch with
+    and holds no address for is the person. A `calendar_guest` (simpl_api's calendar) is
+    also searched at the companies of the address's own name, whatever site they have on
+    file (`acme.it`: "Acme S.r.l."; `resolution.brand.label_agrees`).
 - `ResolutionService.verify` also calls a person `different` when the lead's stored
   LinkedIn profile is not the one the mention gives (`profiles_contradict`).
 
