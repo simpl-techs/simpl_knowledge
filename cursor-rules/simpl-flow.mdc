@@ -413,9 +413,7 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
     that arrived by itself, then the links compacted. No model;
   - started by hand: `gcp_er_scorer_flow` (the scorer trained, replayed and saved as the
-    next version), `gcp_er_legacy_import_flow` (Graphia's old verdicts and the settled
-    claims imported as cases), `gcp_er_archive_flow` (Graphia's retired link tables copied
-    to the row store before they are dropped), `gcp_er_claims_dry_run_flow` and
+    next version), `gcp_er_claims_dry_run_flow` and
     `gcp_er_reading_replay_flow` (what the claims and the site readings would settle,
     written nowhere).
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
