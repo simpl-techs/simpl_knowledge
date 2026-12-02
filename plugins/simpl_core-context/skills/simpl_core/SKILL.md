@@ -6302,6 +6302,21 @@ async with db.session_scope() as s:
   signal it reports itself stopping at once, starts no job, gives the running one what is
   left of `drain_timeout_s` from the signal, gives back the rest and deregisters.
 
+### Search scopes (`search.scopes`)
+
+The row store's collections hold every Postgres row; none is cut to a scope when it is
+written. A reader that needs only some leads or companies sends them to seek as a
+`where` list (`company_id`, or lead ids), and reads that list from the `search_scopes`
+dataset (`SEARCH_SCOPES`): one row a member of each named scope, keyed
+`{scope}/{kind}/{member_id}`.
+- A lead has `kind` `lead` (`LEAD`) and `company_id` its company by the lead-company rule. A company has `kind` `company` (`COMPANY`) and `company_id` itself.
+- `write_scope(dataset, scope, members, run_id=None)` takes a `sales_datasets.ConversationScope` and writes it as a difference from what is stored:
+  - a new member, or a lead whose company changed, is written;
+  - a member gone becomes a tombstone;
+  - the rest is not touched.
+
+  It returns `ScopeWrite(scope, members, written, removed)`. A scope's rows are one key range (`scope_key_range`), so another scope's are never read or changed. A name is one word without `/`.
+
 ### Search index for any kind (`search.index`)
 
 `simpl_core.search.index` turns a kind of object into a searchable index: a ledger of
