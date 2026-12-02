@@ -40,6 +40,7 @@ This skill is always-on. It governs the runtime behavior of code that owns state
 - Put per-statement timeouts on hot queries, so a slow query fails fast instead of pinning a connection for minutes.
 - Prefer ORM/Core constructs over raw text queries. Raw SQL only for CTEs, RPCs and other features the ORM cannot express. No raw driver calls in business code when a repository exists.
 - Schema-side concerns (triggers, RLS, partial indexes, view and function definitions) live in versioned migration files, never built at runtime.
+- **Every Postgres view is created `WITH (security_invoker = true)`, and every `CREATE OR REPLACE VIEW` repeats it.** Without it the view reads its tables as its owner (postgres), past RLS, so a logged-in user sees every row; Supabase's security advisor flags it as `security_definer_view` (ERROR). A replace sets the view's options to exactly its WITH clause, so leaving WITH out clears an option the view had. Set it even on a view only the service role reads today, so a later grant opens nothing. After applying, check `select reloptions from pg_class where oid = '<schema>.<view>'::regclass`. Why: a simpl_tracker migration replaced `cost_tracking.v_models_missing_pricing` without it, and every logged-in user could read every user's LLM usage.
 - Repositories return ORM objects or typed records; services translate them to DTOs. Never pass raw row proxies up the stack.
 
 ## Async and IO
