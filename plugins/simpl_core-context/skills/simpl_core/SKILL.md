@@ -1,7 +1,7 @@
 ---
 name: simpl_core
 description: |
-  Use this skill whenever the user asks about shared simpl platform domain logic, autopilot services, CRM/email/reports services, Reply Confidence data (the settings table, the authorization resolver and its SQL functions, return to review, the recall, the send-time check, the queued-reply counts, the what-if of a settings change), or code that imports `simpl_core`. ALWAYS consult this skill before adding duplicated business logic in app repos that could belong in `simpl_core`.
+  Use this skill whenever the user asks about shared simpl platform domain logic, autopilot services, CRM/email/reports services, Reply Confidence data (the settings table, the authorization resolver and its SQL functions, return to review, the recall, the send-time check, the queued-reply counts, the what-if of a settings change), entity resolution (matching, creating or merging companies and leads: `ResolutionService`, placement, the merge door), or code that imports `simpl_core`. ALWAYS consult this skill before adding duplicated business logic in app repos that could belong in `simpl_core`.
 ---
 
 # simpl_core integration guide
@@ -2446,8 +2446,26 @@ service = await get_connected_email_service(
 
 ## Entity deduplication
 
-`simpl_core.services.dedup` is the single place identity-matching rules live for
-companies and leads. Do not write your own matcher.
+Every answer to "which company or person is this", every company or lead created from a
+mention, and every merge goes through `simpl_core.services.dedup`. Never match, create or
+merge companies or leads in your own code: no name or `ILIKE` lookup that picks a row, no
+`INSERT INTO sales.company`/`sales.lead` from a mention, no merge outside the journal.
+
+| You need | Call |
+|---|---|
+| which company or person a mention is | `ResolutionService.resolve([mention], policy, session=)` (query; the contract below) |
+| that, and a row when there is none | `ResolutionService.place(mention, policy, session=, source=)` (command) |
+| a company on an exact LinkedIn id | `CompanyByIdService().get_or_create(session, key, origin=)` |
+| a placeholder for a company or person nobody has yet | `CompanyPlacementService` / `LeadPlacementService` (`resolve_or_placeholder`) |
+| two rows merged | `MergeDoor.merge` / `merge_in`, with a proof: journaled, and undoable |
+
+A consumer may refuse an answer (a guard on a fact about the row it got), never pick a row
+of its own: an answer of `several` or `unknown` stays unplaced, or goes back to a person.
+Name matching is a consumer's opt-in inside the service (`ConsumerPolicy.name_stages`),
+never a rule of the consumer's own.
+
+`CompanyResolver` and `LeadResolver` are the service's hard-key stage
+(`stage.identifiers`). How they decide:
 
 ```python
 from simpl_core.services.dedup import (
@@ -2502,8 +2520,8 @@ matches.
 Rows storing one LinkedIn page under different spellings (`/x` and `/x/`,
 `caff%C3%A8` and `caffè`, a country host) are one candidate set. Among rows
 naming one page, the row holding `company_linkedin_id` is the page's record and
-is kept, even over a duplicate carrying the claim's exact name: the LinkedIn
-enricher merges the other rows into it and deletes them.
+is kept, even over a duplicate carrying the claim's exact name: the other rows merge into
+it through the merge door (simpl_flow's LinkedIn enricher).
 
 Identity precedence, strongest first — company: `company_linkedin_id`,
 LinkedIn URL, exact normalized landing host, a registrable-domain fallback, then
@@ -2549,8 +2567,9 @@ writers founding one company at once found it once; a caller that resolves first
 places later takes them itself before resolving.
 
 `LeadIdentityClaim(customer_id=…)` resolves within what that customer may see (addresses
-through global rows or rows private to its users, a name only through exactly one fitting
-namesake, never a Dummy lead); `LeadPlacementService` keys such a claim per customer and
+through global rows or rows private to its users, never a Dummy lead; a name is no
+identifier since 2026-11-19, only the service's name rules weigh it);
+`LeadPlacementService` keys such a claim per customer and
 writes its placeholder no global address. `simpl_core.services.dedup.lead_resolver.profiles_contradict`
 is the one rule for a stored LinkedIn profile contradicting a weak match.
 
@@ -2621,9 +2640,9 @@ run.report()  # overall, by method, by segment: precision and recall with Wilson
 
 ### The resolution contract (entity resolution, build item 2)
 
-`simpl_core.services.dedup.resolution` is the one contract every consumer will call to ask
-"which company or person is this". Nothing calls it yet: consumers move onto it at the end
-of the build, and until then today's resolvers are its only stage.
+`simpl_core.services.dedup.resolution` is the one contract every consumer calls to ask
+"which company or person is this". Today's resolvers are its first stage
+(`stage.identifiers`); the stages after it are switched per segment in `resolution.config`.
 
 ```python
 from simpl_core.services.dedup.models import CompanyIdentityClaim
@@ -3738,17 +3757,13 @@ identity the database enforces (`linkedin_url`, `mini_profile_urn`). An email or
 a name can *find* a lead but is not safe to invent one from directly; that is
 what the placement service's ledger exists for.
 
-`PlaceholderReconciler` closes the loop: once enrichment writes identity onto a
-placeholder, the next pass resolves it to the real company and merges it away,
-retiring the `identity_key`. Placeholders are meant to liquidate, not accumulate.
-A claim with no entity — tier 2, or an escalated one — is retried from its
-recorded payload, so an `ambiguous` verdict settles itself once the duplicates
-behind it merge. Each row is handled inside its own savepoint, and the queue
-leases with `FOR UPDATE SKIP LOCKED`, stamping every row it hands back so a pass
-always advances past claims that cannot resolve yet.
+A company placeholder is settled through its claim's case (entity resolution, build items
+9 and 11): the worker's claims pass asks the service again, and a key it finds makes the
+placeholder the real row or merges it through the door. Placeholders are meant to
+liquidate, not accumulate.
 
-`LeadPlaceholderReconciler` is the lead side. Enrichment records a discovered
-LinkedIn URL or URN on the placeholder's **claim**
+`LeadPlaceholderReconciler` is the lead side, and merges only through the door.
+Enrichment records a discovered LinkedIn URL or URN on the placeholder's **claim**
 (`UnresolvedLeadClaimRepository.record_identity`), since `sales.lead.linkedin_url`
 is unique and the real person may already hold it. The pass merges the
 placeholder into the lead holding that identity; when no lead holds it yet, it
@@ -3764,15 +3779,16 @@ survivor's full name. Two ids, two URLs, a URL and an id no row links, no
 LinkedIn at all, a Dummy or a placeholder: nothing is merged. Nor across
 connections of more than one customer.
 
-Retiring the claim is the **merge's** job, not the caller's. Any caller can
-merge a placeholder away — `simpl_flow`'s LinkedIn enricher does — and one that
-forgets leaves a row whose entity the foreign key nulls while
+Retiring the claim is the **merge's** job, not the caller's. A merge that
+forgot it would leave a row whose entity the foreign key nulls while
 `resolution_state` stays `pending`: a claim with nothing to merge and nothing to
 resolve, sitting at the front of the queue forever. `MergeResult.claims_retired`
 reports how many were repointed.
 
-`CompanyMergeService` / `LeadMergeService` fold a duplicate into a survivor:
-nullable fields are backfilled, every known reference is repointed, colliding
+**The merge engine.** Merge through `MergeDoor`; what follows is what the engine under the
+journaled merges does (`CompanyMergeService` / `LeadMergeService`, private to
+`services/dedup`, `tests/test_dedup_merge_surface.py`). It folds a duplicate into a
+survivor: nullable fields are backfilled, every known reference is repointed, colliding
 rows are dropped, and the source is deleted only after a sweep proves nothing
 *registered* still references it. The sweep iterates the hand-maintained
 registry, not the FK catalogue, so a table missing from the list is invisible to
@@ -3836,36 +3852,6 @@ its own id and its own placeholder lead, moves back each row that still points a
 target, and restores the claims and the wish lists it rewrote. A row changed since is
 left as it is and counted in `left_as_they_are`. Data written to the target after the
 merge stays there.
-
-`merge_page_twins(session, pages, by=, dry_run=True)`
-(`simpl_core.services.dedup.company_twins`) merges registry twins by their LinkedIn
-company page (the `/company/<name>` part, e.g. `"example-works"`). `page_rows` reads
-every row on the page in every spelling, and on the numeric page of the id its rows
-hold; `judge_company_twins` decides: exactly one row holds a `company_linkedin_id`, so
-it survives and the rows with none are its twins. A page with several ids, or none, is
-`unproven` and merges nothing. A name is never proof, but a name that fits neither the
-page nor the other rows stops a merge (`name_fits_page(name, page)`, `names_alike(a, b)`:
-one holds the other's letters, a word in common, or one abbreviates the other, legal
-forms set aside: "unicatt" is Università Cattolica, "nber" the National Bureau of
-Economic Research; a page name under four characters or all digits fits anything): a
-page whose id row fits neither its page nor any twin's name is `unproven` (2026-11-13,
-"Comune di Venezia" merged into a row named "SpaceX" on the city-of-venice page), and a
-twin that fits neither the page nor the survivor's name is `skipped`. Each twin merges reversibly in
-its own savepoint; one that is not reversible is `skipped` with its reasons and the run
-goes on. `dry_run` checks only, and reports what each merge would move.
-`TwinReport.counts()` gives pages, merged, skipped, unproven and failed; `merged` entries
-carry the `merge_id`.
-
-`merge_page_twins_each(db, pages, by=, dry_run=True)` does the same with a
-`DatabaseManager`, each twin in its own transaction, committed as soon as it is merged.
-Use it for any batch: a merge moves rows across dozens of tables and takes seconds, so
-one transaction over many twins holds their locks and the database's vacuum horizon for
-the whole batch (2026-11-12: 182 merges in one transaction took 36 minutes). A twin's
-statements may run `MERGE_STATEMENT_TIMEOUT` (10 minutes, `SET LOCAL`); a twin whose merge
-or page read still fails is rolled back alone, listed in `failed` with the error and
-logged (`company_twins.merge_failed`), and the batch goes on (2026-11-16: one merge cut
-at two minutes moving 1,556 job offers failed a whole identity run).
-`merge_page_twins` stays for a caller that must merge inside its own transaction.
 
 Lead merges preserve customer scope: `sales.lead_contact` rows keep their
 `scope` and `user_id`, are never promoted from `user` to `global`, and are
