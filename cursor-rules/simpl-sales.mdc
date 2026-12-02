@@ -95,9 +95,10 @@ DROP TABLE sales.lead CASCADE;
 1. Query `pg_depend` before any DROP.
 2. Document dependents.
 3. Prefer `DROP ... RESTRICT` or `CREATE OR REPLACE VIEW`.
+4. Repeat `WITH (security_invoker = true)` on every `CREATE OR REPLACE VIEW`. Leaving it out clears the option: the view then reads its tables as its owner, past RLS, so every logged-in user sees every row.
 
 ```sql
-CREATE OR REPLACE VIEW sales_view.fe_lead_management AS
+CREATE OR REPLACE VIEW sales_view.fe_lead_management WITH (security_invoker = true) AS
   SELECT ... ;
 ```
 
@@ -106,6 +107,7 @@ CREATE OR REPLACE VIEW sales_view.fe_lead_management AS
 - [ ] Query `pg_depend` for dependents
 - [ ] Verify API routes / adapters updated
 - [ ] Use `RESTRICT` or `CREATE OR REPLACE VIEW`
+- [ ] After a replace, `pg_class.reloptions` still has `security_invoker=true`
 - [ ] Comment why the change is needed
 
 `CASCADE` is only acceptable when intentionally removing an entire schema, with explicit comment and code audit.
