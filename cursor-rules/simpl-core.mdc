@@ -7144,7 +7144,9 @@ chunked sales kinds', the posts' and the landing pages'. `search(text,
 filters=SourceSearchFilters(kinds, company_ids, hosts, languages), per_kind, limit)`
 embeds the text once per kind with its query instruction and at its `QUERY_DIMS`, runs
 each kind hybrid (dense and BM25) grouped by source, and fuses the kinds by RRF on their
-ranks. The kinds are searched at once in a task group: the first failure cancels the
+ranks. Lead profiles and positions (`WORDS_ONLY_KINDS`) are searched by keywords alone
+and the text is not embedded for them: their hits have no `similarity`, `dense_rank` or
+`dense_score`. The kinds are searched at once in a task group: the first failure cancels the
 rest and is raised itself. Each `SourceHit` names its Graphia `source` and `document` (a landing
 chunk: its page's first document, `landing_document_key(host, url)`), the chunk's row
 `key`, `title`, `content`, `company_id` or `host`, `dated_at` and its `rank`. Its
