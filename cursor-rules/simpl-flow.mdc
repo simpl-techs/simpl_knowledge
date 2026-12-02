@@ -359,8 +359,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   (2 vCPU, 4 GiB): no model, no server, no model key. One run at a time. Where each
   dataset lives and which flow writes it:
   `docs/knowledge-graph-storage.md`.
-- `gcp_graphia_identity_flow` (every hour at :15 UTC, plain image; paused in production
-  since 2026-11-17) runs the identity
+- `gcp_graphia_identity_flow` (every hour at :15 UTC, schedule off, plain image; paused in
+  production since 2026-11-17) runs the identity
   service's micro-batches over the runs the extraction log gained, every variant's (each
   new unit placed with no lookup: a unit keyed by a registry id on that row's node, every
   other in an entity of its own or, for the mergeable types, the one its form sits in),
@@ -390,7 +390,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   the micro-batches place a later spelling of a merged name by its loose form with no
   call. Identity's state is still in Postgres (`er_*`) until this pipeline is reworked. One run
   at a time (`CANCEL_NEW`).
-- `gcp_graphia_merge_flow` (daily at 02:30 UTC, plain image, 4 vCPU / 16 GiB) finds and
+- `gcp_graphia_merge_flow` (daily at 02:30 UTC, schedule off: with every type off it does
+  nothing; plain image, 4 vCPU / 16 GiB) finds and
   judges merge candidates for the types the merge config does not switch off: names and
   their Nebius embeddings (row-store datasets `er_names`, `er_name_vectors`), nearest
   names, the teacher's merge row (ledger `graphia_teacher_root` version 9, migration 189)
