@@ -3211,6 +3211,23 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   nothing); `one_way` and `weak` leave it believed. `MatchResearch(..., holds=)` tells a
   consumer's hold where a claim landed. `preview_claim_pairs(db, pairs, sites)` says what
   a pass would find, written nowhere.
+- **A company's site moving** (`services.dedup.site_moves.CompanySiteMoves(session)
+  .move(moves, *, evidence)`, cleanup plan D5): the one way to rewrite
+  `sales.company.landing_url` for a move a crawl found (simpl_scraping's fetcher calls it
+  on its own session; it never commits). A move onto a host another real company already
+  holds is refused (`SiteMoveResult.refused`, with its `holders`) and the company stays
+  where it was. A platform's or a shared host (`email.domain_policy.is_shared_site_host`,
+  which reads no address list), a host with more than `MAX_HOST_CANDIDATES` rows, a
+  placeholder or a parking row, the companies moving together and a move inside its own
+  host hold nothing. Every move, done or refused, is a row of
+  `sales.company_site_move_outbox` (`models.company_site_move.CompanySiteMoveRow`),
+  written with a plain INSERT, so a mover's login needs INSERT on it and nothing more.
+  `resolution.site_move_log.SiteMoveDrain(db, store, questions).drain(now=, run_id=)`
+  (the confirm flow, before stage 8's pass) copies the outbox into the row store's
+  `er_site_moves` under each row's id, asks stage 8 about each refused company and holder
+  (`MatchOrigin.SITE_MOVE`), then deletes the rows by id: `DRAIN_ROWS` (5000) a batch,
+  `DRAIN_BATCHES` (20) at most, `capped` and a warning past them. Repeated over the same
+  rows it writes the same keys and asks nothing new.
 - **The claim's own site** (`resolution.claim_sites.ClaimSites(db, questions, sites,
   fetches).run(now=, run_id=)`): a pending claim with a site and no page has its site
   read once (the crawl's pages, else a fetched landing page); a page it declares is a
