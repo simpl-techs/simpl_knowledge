@@ -7483,7 +7483,10 @@ for the loan's customer for the rest of its life, after the loan ends too.
   (`migrations/20261016_identity_loan_dispatch_authority.sql`). `context_for_ulc` returns no
   remembered answers when work ≠ home.
 - **`ConversationReadService.fetch_for_ulc(…, colleague_scope="home"|"work")`:** a walk passes
-  `work` (the customer's sellers are the thread's colleagues); the app keeps `home`.
+  `work` (the customer's sellers are the thread's colleagues); the app keeps `home`. With
+  `include_colleagues`, a colleague's connection is one at the connection's company or, since
+  0.8.599, one with the same lead filed under another company (the same person claimed at a
+  sister company): its thread is a colleague's conversation with this lead.
 - **Team table:** `TeamHandoffService.sync(C)` projects every identity ever lent to C as a
   `hands_off` row (C's rules win, else the latest loan's `handoff_to_user_id`);
   `HandoffSyncResult.unrouted_identity_ids` names those nobody takes calls for (a loan writer
