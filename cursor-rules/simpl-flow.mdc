@@ -582,8 +582,11 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   ANDed), `match_source = 'included'`, under the same refresh timestamp. The
   `icp_match_fallback` supply takes included companies first and does not hold them to
   `min_company_score`; claimed connections, a missing LinkedIn id and exclusive-mode
-  assignment still exclude them. Only the uuids are read out of the clause. simpl_api's
-  company import writes it when a user adds a list to an existing target.
+  assignment still exclude them. The verification pool's current-filter recheck
+  (`CompanyFilterCheck.fails_a_filter`) never skips them: a named company outside the
+  rules is judged like any other (before 2.5.442 it was skipped every day, ENG-1358).
+  Only the uuids are read out of the clause. simpl_api's company import writes it when a
+  user adds a list to an existing target.
 - In `exclusive` mode, `icp_match_fallback` companies are dealt like signals: one read
   for every seller's open slots, then one company per seller per round, in rank order
   (since 2.5.289). Before, the first seller in `opportunity_recipient` order was filled
