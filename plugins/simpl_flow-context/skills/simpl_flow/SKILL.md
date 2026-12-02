@@ -358,7 +358,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   (2 vCPU, 4 GiB): no model, no server, no model key. One run at a time. Where each
   dataset lives and which flow writes it:
   `docs/knowledge-graph-storage.md`.
-- `gcp_graphia_identity_flow` (every hour at :15 UTC, plain image) runs the identity
+- `gcp_graphia_identity_flow` (every hour at :15 UTC, plain image; paused in production
+  since 2026-11-17) runs the identity
   service's micro-batches over the runs the extraction log gained, every variant's (each
   new unit placed with no lookup: a unit keyed by a registry id on that row's node, every
   other in an entity of its own or, for the mergeable types, the one its form sits in),
@@ -395,6 +396,26 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   and an audit per type kept across runs (`er_audit`: precision, recall and the
   auditor's agreement with itself, read on 95% lower bounds). It writes edges, questions
   and audits only; identity applies them. One run at a time (`CANCEL_NEW`).
+- Entity resolution's other deployments (2 vCPU / 8 GiB each; one run at a time). They
+  ask simpl_core's resolution service and decide nothing themselves; switches live in
+  `resolution.config`, the order of their first runs in `docs/entity-resolution-cutover.md`:
+  - `gcp_er_index_flow` (hourly at :05 UTC): the company and person name indexes brought
+    up to date with the registry, at most 50 minutes a run, the next going on from there;
+  - `gcp_er_resolve_flow` (hourly at :35 UTC, `claims: true, graphia: false`): the
+    product's pending claims resolved and settled on their placeholders. The flow's
+    defaults (`claims=False`, `graphia=True`) run Graphia's units instead; that pass has
+    not run yet;
+  - `gcp_er_recheck_flow` (hourly at :50 UTC): the fixer, whose relay copies the service's
+    merges into Graphia's feed; its daily measurement (`30 4 * * *`, `measure: true`)
+    ships off;
+  - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
+    that arrived by itself, then the links compacted. No model;
+  - started by hand: `gcp_er_scorer_flow` (the scorer trained, replayed and saved as the
+    next version), `gcp_er_legacy_import_flow` (Graphia's old verdicts and the settled
+    claims imported as cases), `gcp_er_archive_flow` (Graphia's retired link tables copied
+    to the row store before they are dropped), `gcp_er_claims_dry_run_flow` and
+    `gcp_er_reading_replay_flow` (what the claims and the site readings would settle,
+    written nowhere).
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
   entity resolution's name stages: checked examples from posts a Graphia variant read that
   tag a company (simpl_core `graphia.tag_examples`, row-store dataset
