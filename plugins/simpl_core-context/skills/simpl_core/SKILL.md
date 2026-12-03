@@ -7850,6 +7850,37 @@ Each of the three is read through `domain_db_reads._snapshot_section`: a failure
 `extension_last_seen_at` says. Message calibration edits carry `edited_by` (`seller`,
 `simpl_staff_in_operations`, `someone_else`, `not_recorded`); what counts as an edit is
 unchanged.
+
+## The Operations note (Sales Domain)
+
+What each customer needs from SimpL staff now, written by the Sales Domain agent for the
+Operations page (ENG-1234, `simpl_core.sales_domain.operations_note`). One
+`customer_brain.workspace_item` per customer: kind `operations_note` (not `note:*`, which
+simpl_sales lists in the customer's Finder), slug `needs-from-simpl`, `artifact_contract`
+`simpl_operations_note_v1`, audience customer.
+
+- **Parts.** `props_jsonb.parts[<seller id>]` = `OperationsNotePart` (`needs`, `says`,
+  `why`, `urgent`, `urgent_because`, `refs` by kind, `as_of`). A seller's run replaces only
+  its own part through `WorkspaceService.upsert_item_part(customer_id, kind, slug,
+  part_key, part, title=, props=, actor=)`, one `INSERT … ON CONFLICT DO UPDATE` that merges
+  the key into the locked row, so sellers of one customer never erase each other's parts.
+  `needs = false` keeps the part with its `as_of` (checked, nothing to do).
+- **Writer.** Only the agent's `operations_note_write` tool (budget key
+  `operations_note_writes`: one per run, none on `no_novelty_daily_review` and
+  `tactical_observation_only`; it also counts as a `workspace_upserts`).
+  `workspace_upsert_item` refuses the kind. A part is one action for staff, in English,
+  with ids only in `refs`: the tool's schema bounds `says` to `MAX_SAYS_CHARS` (300) and
+  `why` / `urgent_because` to `MAX_WHY_CHARS` (600); `urgent` needs `urgent_because`;
+  nothing else is judged in code. A lent identity's part goes to its open loan's borrower.
+- **Reader for hosts.** `read_operations_notes(conn, customer_ids=[…])` → `OperationsNote`
+  (`item_id`, `customer_id`, `updated_at`, `parts`), keeping only parts of active sellers
+  who work for that customer now (an open loan's borrower, else their own customer). An
+  unreadable part is logged (`operations_note_part_unreadable`) and left out.
+- **Release order.** This module writes only where a host runs this version. Relock
+  simpl_flow (the nightly review) only after the Operations page shows the note
+  (simpl_api, then simpl_dashboard), so the agent does not route staff work into a note
+  nobody sees.
+
 ## Required company questions
 
 An ICP's required company questions (simpl_api's feature check, `sales_view.icp_required_question`) are filters: the opportunities run proposes only companies whose stored answer (`sales.company_feature`, read from their own website pages, code and LinkedIn posts) is the required one. `simpl_core.services.required_questions.load_required_questions(db, icp_id)` lists them; `check_required_questions(db, icp_id=..., company_ids=...)` gives each company's answer per question (`passes` is `None` when never answered, which is not a pass). Read-only models: `CompanyQuestion`, `CompanyQuestionAnswer`, `IcpRequiredQuestionView` (`CompanyQuestionRepository`); simpl_api owns the writes. simpl_flow's verifier reads them as filters so its judges never re-decide a rule a question answered.
