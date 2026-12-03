@@ -293,6 +293,7 @@ def test_a_reader_bound_to_a_local_store(store):
 
 ## Where to go next
 
+- Labelling units with model steps under a task's rules (`simpl_foundry.labelling`): `docs/labelling.md`, its whole public API
 - Source: `https://github.com/simpl-techs/simpl_foundry`
 - Working on this repo: `.agent/INTERNAL.md`
 - Recent integration examples: search `simpl_foundry` in `simpl-techs/entrex`
