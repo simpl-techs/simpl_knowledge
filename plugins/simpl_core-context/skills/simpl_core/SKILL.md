@@ -2861,15 +2861,30 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The judge, lanes and the lane run (entity resolution, build item 5)
 
 - **Judge** (`resolution.judge`, `resolution.judge_agent`): `JudgeStage(model, cache,
-  evidence, cases)` (`stage.judge`) asks one typed `JudgeQuestion` per case (up to 8
-  companies labelled `C1`..., grouped, in a fixed order; up to 6 passages pooled from the
-  case's mentions, one per source first) and maps the `JudgeReply` to an answer by
-  `judge`. With no candidate it answers by `rule`: `absent` for a specific name, else
-  `unknown`. A case with 20 mentions or more is asked twice, the candidates reversed; two
-  answers that differ are `unknown`. The last judged decision on the same reading is
-  reused. `LedgerJudge(loader, resolver, db)` runs the ledger agent
+  evidence, cases, profiles=None)` (`stage.judge`) asks one typed
+  `JudgeQuestion` per case (up to 8 companies labelled `C1`..., grouped, in a fixed order;
+  up to 6 passages pooled from the case's mentions, one per source first) and maps the
+  `JudgeReply` to an answer by `judge`. With no candidate it answers by `rule`: `absent`
+  for a specific name, else `unknown`. A case with 20 mentions or more is asked twice, the
+  candidates reversed; two answers that differ are `unknown`. The last judged decision on
+  the same reading is reused. **The question** shows the company to resolve
+  (`JudgeCompany`: where it came from, its own site as read, its page, its email domain,
+  its people) and `why_asked` (what the keys say, in words), and each candidate with its
+  own facts (city, industry, size, tagline) and `JudgeKeys`: how its site and page compare
+  with the company's (`same`, `different`, `missing`) and whether the company's site links
+  to its page or moves to its site, or its people write from its site or work at it,
+  worked out in code. The reply names the facts that decided it (`decided_on`); an `is`
+  decided on the name alone, or with no passage, no agreeing key and nothing the company's
+  site says, is refused as `unknown` (reason `refused:name_only`). `profiles` is a
+  `company_profile.CompanyProfiles` port (`claim_profiles.ClaimProfiles(db)` for the
+  claims): a profile `waiting` for its site's reading leaves the mention unanswered this
+  pass (`StageOutput.waiting`, an unfinished pass like a failed call).
+  `LedgerJudge(loader, resolver, db, version=)` runs the ledger agent
   `entity_resolution_judge` (config key `entity_resolution_root`,
-  `resolution/resolution_policy.yaml`: DeepSeek's own `deepseek-flash`, a GLM fallback, 90 s).
+  `resolution/resolution_policy.yaml`: DeepSeek's own `deepseek-flash`, a GLM fallback, 90 s);
+  with a `version`, a question asked before on that version (its fingerprint, the
+  run's `correlation_id` `er_judge:<sha>`, what our data holds of a candidate left out) is
+  answered from its `agent_runs` row with no call (`AgentRunRepository.latest_output`).
   `judged_links` writes an applied judged answer back as a weak `names` link (a brand's
   name for `part_of`). The host supplies an `EvidenceSource` (passages by source row).
   `shown_candidates(ctx)` and `question_of(ctx, labelled, passages, mentions=)` build the
@@ -3128,7 +3143,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   (`writers.hard_identity_key`) gets a real row keyed by it through
   `CompanyPlacementService.resolve_or_create` (resolved again under the key locks; origin
   `entity_resolution`; recorded resolved in the claim ledger, so a key never creates twice).
-  Only while the stage's switch is `on`, and only for a consumer whose policy creates
+  Once the judge answers, creation follows it (`stages.creation_open`): an applied
+  `unknown` creates nothing, an applied `part_of` lets the company of its own be created,
+  and a pass a stage failed or waited on creates nothing. Only while the stage's switch is
+  `on`, and only for a consumer whose policy creates
   (company-from-domain's requests, and every source in the worker's claims pass,
   `claims.pass_policy`): `run_stages` skips a stage marked `creates` under any other
   policy, and the fixer's dry run never runs one. A name never creates. A claim's mention
@@ -3235,7 +3253,14 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   read once (the crawl's pages, else a fetched landing page); a page it declares is a
   `FoundKey` on the claim, never a field and never a row, and a real row holding it is a
   pair asked of stage 8. It merges nothing. `preview_claim_sites` counts what the crawl
-  alone would find.
+  alone would find. For the judge it also reads what the site says
+  (`site_about.site_about`: title, description, the start of its text, language; where
+  its home redirects; the pages it names) and records it with its run (`rungs.claim_site.facts`,
+  `company_profile.SiteReading`), for every company claim with a site to read
+  (`claim_profiles.site_to_read`): its own, whatever page it carries, else the one company
+  domain its people write from (outcome `site_read` or `site_not_read`; no key from those).
+  A site the research API never fetches (a private address) reads as not read
+  (`match_research.UNFETCHABLE`), so nothing waits on it.
 - **The claim's own page** (`resolution.claim_pages.ClaimPages(db, questions,
   research).run(now=, run_id=)`): a pending claim that names a LinkedIn page by its name
   has that page read once, `PER_PASS` (100) claims a pass. `research` is
