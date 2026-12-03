@@ -7187,6 +7187,10 @@ await indexer.run_batch(batch_size=500, run_id=run_id)
   `source_tables.SourceTable` / `LeadRowsTable` + `copy_of` declare a copy from its
   columns alone. A copy may pair a change cursor with a walk. The query service serves
   every copy (`search.served.SERVED`) by its version's spec.
+  Those three can be seeded from their earlier version (0.8.633): `earlier_keys(datasets,
+  table)` gives the source keys v1 holds (`CopiedTable.seed_column`), and
+  `TableCopier.seed(keys, deadline=)` copies those rows first (`CopyRun.seed` counts), so
+  the copy holds everything v1 serves before its walk ends.
 - **Runs:** skills compare a fingerprint of every field; the chunked kinds go through
   their ledgers (above). Only rows that changed are rewritten. What left Postgres or
   the scope becomes a tombstone. An unreadable message body or a conversation with no
