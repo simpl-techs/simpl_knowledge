@@ -6951,10 +6951,10 @@ to `sales.post` / `sales.post_repost` (no trigger, no index): `PostSearchScanner
 them and marks rows of `sales.post_search_index` (simpl_flow
 `migrations/065_post_search_index.sql`) pending. `discover()` (every run) adds ids above
 the cursor in `sales.post_search_scan`; `sweep()` (nightly) re-marks posts whose
-record columns changed (among those whose `updated_at` moved, compared by
-`sales.post_search_post_hash`, simpl_flow migration 200), reposts whose tracked columns
-changed, rows whose source is gone, and records built from a changed post
-(`depends_on`). `PostSearchIndexer.run_batch`
+record columns changed (among those whose `updated_at` moved, compared by a hash of the
+columns a record reads), reposts whose tracked columns changed, rows whose source is
+gone, and records built from a changed post (`depends_on`). `mark_every_row(after=,
+limit=)` marks one page of every row, for a new dataset version (below). `PostSearchIndexer.run_batch`
 claims them, builds records (`build_record`), embeds each distinct text once
 (`NebiusPostEmbedder`), commits, and settles the rows. Searches read the dataset through
 the query service.
@@ -6984,6 +6984,19 @@ hits = await search.search(
   quoted text) and `r:{sales.post_repost.id}` (exactly the reposted post's text, so the
   same vector). `company_id` is the page the row is on; `is_company_post` is about the
   original author; reposts are dated by their activity id.
+- **Every post from version 3** (`POSTS_EVERY_POST_FROM`, since 0.8.626): a post with no
+  text (an image or a video alone) has a row too, its `text` empty and its header
+  (author, else URL, else LinkedIn id) embedded, language `und`, `has_text` false
+  (`HAS_TEXT`, computed by the store). Every row also has its source rows' own columns:
+  `POST_COLUMNS` (URL, author and profile, author kind, the post's lead, LinkedIn's
+  creation text, quoted id, thread, hashtags and mentions as JSON text, `has_link`,
+  reaction and comment counts) and `REPOST_COLUMNS` (the row's own `source` and
+  `created_at`, and for a plain repost who reposted and the activity id).
+  `PostSearchIndexer` reads the version from its dataset. A search about a topic passes
+  `PostSearchFilters(has_text=True)` on such a dataset, so a post found by its author's
+  name alone is not a hit; on an older one the filter is refused (no column). Since
+  version 3 a change of counts re-marks a post (about 150,000 a day, rewritten with
+  their vectors, nothing embedded).
 - **The dataset's vector width is a parameter** (`posts_dataset_spec(dims=...)`); a new
   width is a new dataset version. A query is scored on the stored vectors' first
   `QUERY_DIMS` (512) dimensions, a wider query vector (a 1,024-d company embedding) cut
