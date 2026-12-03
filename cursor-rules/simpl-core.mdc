@@ -2788,7 +2788,9 @@ resolutions = await run_stages(stages, mentions, switches=board, policy=policy,
 ```
 
 - `stage.triage`: a place or a generic noun (`name_classes.GENERIC_NAMES`) with no
-  identifier is `not_an_entity`.
+  identifier is `not_an_entity`. So is a company named by a mail provider's domain
+  (`domain_policy.is_generic_domain`) with that domain as its only key and no LinkedIn
+  page: a CRM company made from its contacts' addresses (`mail.com`). A claim retires on it.
 - `stage.lookup`: ranked candidates (same name, same words in another order, strength,
   followers); a document's company whose name shares nothing with the mention's is
   dropped. It only narrows.
@@ -3440,7 +3442,7 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   company carrying it whatever its size, and `rule.document_company` also takes a document
   company whose name the words named start or that starts them ("GMB Finance" names "GMB
   Finance Solutions Srl"). For any mention, a LinkedIn page it gives contradicts a row with
-  another page. Rules version 7.
+  another page. Rules version 8 (7 plus triage's mail-provider names).
 
 ### Email word lists
 
