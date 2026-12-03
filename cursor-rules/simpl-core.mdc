@@ -7061,6 +7061,13 @@ text chunked is not a column of its own.
 | `sales_job_offers` | `sales.job_offer` | `<id>#<n>` (`job_offer_id`) | `description` | checker bookkeeping |
 | `sales_articles` | `sales.article` | `<id>#<n>` (`article_id`) | `raw_text`, else `summary` | `scraping_status` |
 
+From version 2 (`MESSAGES_EVERY_MESSAGE_FROM`) `conversation_messages` keeps every
+message: one whose body cannot be read gets one row embedded as its header (its
+company and subject, else its channel and sender), one of a conversation with no
+company keeps its rows with `company_id` null, and every row carries the message's own
+columns (`MESSAGE_COLUMNS`: `sent_at`, `participant_id`, `is_sender_owner`,
+`provider_message_id`, `provider_metadata` as JSON text). Version 1 is unchanged.
+
 `sales_leads.company_id` is the lead's resolved company (below), not the raw
 `sales.lead.company_id`; skills and positions carry it too. Each chunked entity is one
 Graphia source, `GRAPHIA_PREFIXES[kind] + id` (`m:`, `l:`, `e:`, `a:`, `j:`), and its
