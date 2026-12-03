@@ -282,6 +282,12 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `updated_at`) and `company_crustdata` (`year_founded` as text, `hq_country`,
   `company_type`), each keyed by the company's id. A copy's settings are its row's
   `params.copy` (simpl_core `COPY_SETTINGS`); a run takes `settings` to override them.
+  Since 2.5.452 the same flow copies every other main table in full (simpl_core 0.8.620
+  `TABLE_COPIES`: the leads from version 2, positions from 3, skills from 2, contacts,
+  educations, extras, languages, certifications, and seven company satellites),
+  deployments `gcp_<kind>_copy`; a copy fills as `maintained` beside the active
+  version until it is switched, and `sales_datasets_flow` leaves a kind whose active
+  version is a copy.
 - `gcp_sales_articles_fill` (hourly) fills every company's articles, any age, into
   `sales_articles` version 2 (migration 186; maintained, not active, not projected), as
   `gcp_sales_job_offers_fill` does the job offers.
