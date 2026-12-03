@@ -6954,7 +6954,9 @@ the cursor in `sales.post_search_scan`; `sweep()` (nightly) re-marks posts whose
 record columns changed (among those whose `updated_at` moved, compared by a hash of the
 columns a record reads), reposts whose tracked columns changed, rows whose source is
 gone, and records built from a changed post (`depends_on`). `mark_every_row(after=,
-limit=)` marks one page of every row, for a new dataset version (below). `PostSearchIndexer.run_batch`
+limit=)` marks one page of every row, for a new dataset version (below). Pass
+`PostSearchScanner(db, every_post=...)` from the dataset indexed (true from version 3):
+the scanner hashes the columns that version's records read. `PostSearchIndexer.run_batch`
 claims them, builds records (`build_record`), embeds each distinct text once
 (`NebiusPostEmbedder`), commits, and settles the rows. Searches read the dataset through
 the query service.
@@ -6994,9 +6996,10 @@ hits = await search.search(
   `created_at`, and for a plain repost who reposted and the activity id).
   `PostSearchIndexer` reads the version from its dataset. A search about a topic passes
   `PostSearchFilters(has_text=True)` on such a dataset, so a post found by its author's
-  name alone is not a hit; on an older one the filter is refused (no column). Since
+  name alone is not a hit; on an older one the filter is refused (no column). On
   version 3 a change of counts re-marks a post (about 150,000 a day, rewritten with
-  their vectors, nothing embedded).
+  their vectors, nothing embedded); a version 2 scanner (`every_post=False`, the
+  default) marks nothing for counts.
 - **The dataset's vector width is a parameter** (`posts_dataset_spec(dims=...)`); a new
   width is a new dataset version. A query is scored on the stored vectors' first
   `QUERY_DIMS` (512) dimensions, a wider query vector (a 1,024-d company embedding) cut
