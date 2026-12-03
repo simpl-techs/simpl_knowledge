@@ -7233,7 +7233,8 @@ no `embedded_text` is refused (matcher v2 embeds the text, never a stored vector
 
 ### Search over Graphia's sources (`search.graphia_sources`)
 
-`open_source_search(nebius_api_key=..., queries=queries)` gives a `SourceSearch` over
+`open_source_search(nebius_api_key=..., queries=queries, served_copies=ActiveCopies(db))`
+gives a `SourceSearch` over
 seven datasets through the query service (`queries`, the caller's client): the five
 chunked sales kinds', the posts' and the landing pages'. `search(text,
 filters=SourceSearchFilters(kinds, company_ids, hosts, languages), per_kind, limit)`
@@ -7251,6 +7252,13 @@ the dataset), `dense_rank` and `dense_score` (the source's place in the semantic
 and its closest chunk's exact cosine, maybe another chunk), and `keyword_rank` and
 `keyword_score` (BM25, no fixed scale).
 Cosines compare well within a kind, only roughly across kinds.
+Leads and positions are searched in their active version's shape: `served_copies`
+(`ActiveCopies(db)`, the active versions read again each minute) is required when
+`kinds` holds one of them (`COPY_KINDS`). On their copies (leads v2, positions v3, one
+row per entity, keywords on `full_name`, `job_title`, `tagline`, `summary` and on
+`title`, `description`) a company scope searches the leads of its positions not ended
+and the positions held there, a lead hit's `company_id` is its newest current
+position's company, and a language filter leaves them out (a copy has no language).
 `SourceSearch.resolve_leads(name)` finds leads by name in the lead profiles' dataset;
 `resolve_companies(db, text)` the companies entity resolution answers for a URL, a
 domain, a LinkedIn company URL or a name (`ResolutionService.resolve` under the live
@@ -7313,7 +7321,9 @@ passage = await document_passage(reads, ontologies, doc_key, variant_name=...)
   `e:` position, `a:` article, `j:` job offer, `p:` post, `h:` site; a source's
   documents are the doc keys in `[source, source + "$")` (`m:<id>`, `m:<id>#2`...).
 - **Identifiers** (`SourceIdentifiers`): a company id to its job offers, articles,
-  positions (`company_id` or `lead_company_id`), messages, leads, posts and site host;
+  positions (`company_id` or `lead_company_id`; on the positions' copy, v3, the ones
+  held there, by `start_date`), messages, leads (on the leads' copy, v2: the leads of
+  its positions not ended), posts and site host;
   a lead id to its profile, positions, sent messages and posts. Newest first by
   `dated_at` (posts `posted_at`), at most `per_kind` each, `truncated` naming the kinds
   cut. At most `READ_LIMIT` (5,000) rows are read a kind; `capped` names the kinds
