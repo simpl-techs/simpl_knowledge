@@ -212,16 +212,18 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     before its index (redeploy, then run again). Until it ends the query service answers
     `index_not_ready` for the dataset's searches by meaning.
   - `gcp_row_store_version_copy_flow` (no schedule; `kind`, `source_version`,
-    `target_version`): copies a sales fill's kind, the conversation messages or the
-    posts into a new version (data, record if any, ledger; nothing embedded again;
-    simpl_core `reshard_index`), then builds its vector index. For the messages and the
-    posts (no record) it then marks every document again, so the new version gets its
-    new columns and the documents the old one left out (messages 2.5.454, posts 2.5.457:
-    the posts' 22.5M ledger rows a page at a time, hashed as version 3 reads them).
-    Refuses while the kind's writer can still run (its `sales_fill_flow` deployment, a
-    `sales_datasets_flow` schedule or run that writes the messages, any
-    `post_search_index_flow` schedule or run for the posts), and for the posts while
-    their active version's `params.maintenance.sweep` is on. Pause the writer and add the
+    `target_version`): copies a sales fill's kind, the conversation messages, the posts
+    or the companies into a new version (data, record if any, ledger; nothing embedded
+    again; simpl_core `reshard_index`), then builds its vector index. For the messages,
+    the posts and the companies (no record) it then marks every document again, so the
+    new version gets its new columns and the documents the old one left out (messages
+    2.5.454; posts 2.5.457: the posts' 22.5M ledger rows a page at a time, hashed as
+    version 3 reads them; companies 2.5.459: every `sales.company` row by id, the ones
+    with no description added to the ledger). Refuses while the kind's writer can still
+    run (its `sales_fill_flow` deployment, a `sales_datasets_flow` schedule or run that
+    writes the messages, any `post_search_index_flow` or `company_search_index_flow`
+    schedule or run for the posts or the companies), and for the posts and the companies
+    while their active version's `params.maintenance.sweep` is on. Pause the writer and add the
     new rows (`maintained`) first; switch and resume after (the module docstring has the
     procedure).
 - The matcher's lake (`pipelines.intelligence`) searches and scores each dataset on the
