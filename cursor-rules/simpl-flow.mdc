@@ -212,6 +212,12 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     and leaves rows without them: the check fills those rows and fails the dataset
     before its index (redeploy, then run again). Until it ends the query service answers
     `index_not_ready` for the dataset's searches by meaning.
+  - `gcp_row_store_version_copy_flow` (no schedule; `kind`, `source_version`,
+    `target_version`): copies a sales fill's kind into a new version (data, record,
+    ledger; nothing embedded again; simpl_core `reshard_index`), then builds its vector
+    index. Refuses while the kind's fill can still run. Pause the fill and add both new
+    rows (`maintained`) first; switch and resume after (the module docstring has the
+    procedure).
 - The matcher's lake (`pipelines.intelligence`) searches and scores each dataset on the
   column its vector index is on (`LakeTable.vector_column`, `query_dims`): queries are
   embedded at 1,024 or 512 dimensions, not at the 4,096 stored, so a similarity there is
