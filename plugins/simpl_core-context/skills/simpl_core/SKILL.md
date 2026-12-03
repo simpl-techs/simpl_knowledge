@@ -7142,6 +7142,18 @@ await indexer.run_batch(batch_size=500, run_id=run_id)
   through `row_store.RowCopy` (only changed rows, tombstones for keys gone).
   `COPY_SETTINGS` names the settings: `page_size`, `read_rows`, `commit_rows`,
   `pause_s`, `overlap_minutes`, `walk_rows`.
+- **Every main table copied** (0.8.620): `TABLE_COPIES` also holds the other seven
+  Crustdata tables (`company_revenue`, `company_web_traffic`, `company_external`,
+  `company_job_openings`, `company_taxonomy`, `company_linkedin_followers`,
+  `company_reviews`), the lead tables (`sales_lead_contacts`, `sales_lead_educations`,
+  `sales_lead_extras`, `sales_lead_languages`, `sales_lead_certifications`) and three
+  kinds that are copies from a later version (`sales_leads` v2, `sales_lead_experiences`
+  v3, `sales_lead_skills` v2: `CopiedTable.first_version`; `copied_table(kind, version)`
+  returns the table, or None for an earlier version). Every data column under its
+  Postgres name; JSON as canonical text; an integer key zero-padded to 19 digits.
+  `source_tables.SourceTable` / `LeadRowsTable` + `copy_of` declare a copy from its
+  columns alone. A copy may pair a change cursor with a walk. The query service serves
+  every copy (`search.served.SERVED`) by its version's spec.
 - **Runs:** skills compare a fingerprint of every field; the chunked kinds go through
   their ledgers (above). Only rows that changed are rewritten. What left Postgres or
   the scope becomes a tombstone. An unreadable message body or a conversation with no
