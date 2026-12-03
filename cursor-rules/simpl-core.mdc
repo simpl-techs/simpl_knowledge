@@ -6591,6 +6591,15 @@ await indexer.run_batch(batch_size=1000)
 
 - `DiscoverResult.found` is what a discovery added or marked; `walk_done` once every
   company has been walked. A flow passes `discover` as the `refill` of its batch loop.
+- **Every company from version 2** (`COMPANIES_EVERY_COMPANY_FROM`, since 0.8.631): a
+  company with no description has a row, `text` empty and its header embedded
+  (`company_header`), language `und`, `has_description` false (`HAS_DESCRIPTION`), and
+  every row has `COMPANY_COLUMNS` (every other `sales.company` data column). Pass
+  `CompanyScanner(db, every_company=...)` from the dataset indexed; `company_indexer`
+  reads it from its dataset. `mark_every_row(after=, limit=)` walks every company with
+  the version's fingerprint, for a new version copied from the last: it marks the
+  companies the ledger holds and adds the ones it lacks (`MarkedPage`, from
+  `search.index.scope`). Searches by what a company does pass `has_description = true`.
 - A company hit (`COMPANY_HIT`, `search.companies.row_search`: `SALES_COMPANIES`,
   `company_columns`, `company_result`) keeps the replaced collection's field names
   (`description` and `content` both the description, `name`) beside `industry_id`,
