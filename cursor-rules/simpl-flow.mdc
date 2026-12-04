@@ -306,6 +306,19 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
 - `gcp_sales_articles_fill` (hourly) fills every company's articles, any age, into
   `sales_articles` version 2 (migration 186; maintained, not active, not projected), as
   `gcp_sales_job_offers_fill` does the job offers.
+- `gcp_strategy_timers` (every five minutes, ships off) fires the timers the plans set
+  (simpl_core `services.strategy.timer_runs.run_timers`): a `wake` timer asks for a
+  planning turn, or on the plan's research date a refresh of the company's research that
+  wakes the planner only on something new; a `continue` timer moves its branch on to the
+  step the plan chose for silence, with no model call, unless a tripwire fired or something
+  new arrived about the branch's person. The invitation timers are fired by the pool's
+  intake mode. Parameter `bounds`: `max_timers` (50) and `time_limit_seconds` (240);
+  a run that reaches its time limit returns its counts with `deadline_reached`.
+- `gcp_strategy_learning` (Mondays 04:30 UTC, ships off) runs simpl_core's weekly learning
+  (`services.strategy.learning_report.run_learning`): attempts opened and closed, the
+  holdout's first touches included, predictions scored, estimates updated within their
+  bounds, lessons filed, and the week's report (holdout progress against its target
+  included). It returns the counts and the report; no model call.
 - `gcp_workpool_autoscaler_flow` (every five minutes; the schedule ships on, so it is deployed
   once the pool exists)
   is one tick (simpl_core's `workpool.autoscaler.tick_fleet`, one at a time under a lease)
