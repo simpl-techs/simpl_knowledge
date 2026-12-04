@@ -766,7 +766,12 @@ candidate with the attempt's provider and model; null when neither names one, as
 fixed chain. The other columns, in order: `attempts`, `latency_p50_ms`, `latency_p95_ms`
 (as `llm_offering_calls` takes them, on an answered row only), `cost_usd` (the attempts'
 receipts by `routing_attempt_id`, a duplicate left out, priced in `service_cost_entry`;
-null when none is priced) and `costed_attempts` (the attempts with a priced receipt). It
+null when none is priced), `costed_attempts` (the attempts with a priced receipt) and
+`served`: for an attempt sent to `openrouter` without an upstream, the upstream OpenRouter
+picked, as the newest of its receipts that names one gives it (the payload's
+`upstream_provider`, OpenRouter's own name, as `DeepInfra`); `''` for a pinned attempt, an
+attempt on another provider and an attempt whose receipts name none. Rows are grouped by
+`served` too, and ordered by it after `upstream`. It
 raises `invalid_parameter_value` on the same ranges. Attempts, canonical models and
 latencies are read from the attempts themselves; the cost of a UTC day wholly inside the
 range comes from the rollup `llm_routing.routing_flow_daily` for the attempts its last
