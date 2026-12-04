@@ -3490,6 +3490,69 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   Finance Solutions Srl"). For any mention, a LinkedIn page it gives contradicts a row with
   another page. Rules version 8 (7 plus triage's mail-provider names).
 
+### Document mentions (entity resolution, the document lane)
+
+A company named in a document (an article today) is a mention with its own text, resolved in
+the lanes after the request path answered what it could.
+
+- **The lane** (`resolution.documents`, `resolution.document_pass`): a consumer
+  (`DocumentMentions`: `consumer`, `mentions(refs)`, `passages(mentions)`) stages its rows in
+  the row store (`DocumentIntake(store, consumer).stage(refs, now=, run_id=)`, dataset
+  `er_document_intake_<consumer>`). `document_pass(source, db=, store=, shards=,
+  stages_for=, switches=, policy=, segment=, now=, run_id=, apply=)` reads past its cursor
+  (`intake_cursor`) and the rows held to run again (`DocumentRetry`, the row tried longest
+  ago first), resolves them with `resolve_lanes`, holds a row a stage waited or failed for
+  (up to `MAX_TRIES` passes, then lets it go with its last answer), lets go of one the
+  consumer no longer holds a mention on. `apply` (the consumer's applier) gets the finished
+  rows' resolutions before anything is held, let go or the cursor moves; the cursor moves
+  last, so a pass that stops reads the same rows again. `document_policy(consumer)`: every
+  method, no placeholder, a row created only under `stage.create`. A document's company
+  mention carries `Mention.from_document`: a generic name read in it is its own case.
+  `EvidenceByConsumer({consumer: source})` gives the judge each consumer's passages behind
+  one source (a claim's consumer has none).
+- **Articles** (`resolution.article_mentions`, `ARTICLE_CONSUMER = "article_bot"`): the
+  analyzer's read lives on `sales.article.company_mention` (`models.article.
+  ArticleCompanyMention`; migration `20261203d`, unapplied until the order below).
+  `ArticleMentions(db)` makes one mention per article: the name and the place, never the
+  model's site (the name research rung finds the site), and one passage (title, summary, two
+  windows of text around the name). `ReadArticles({ref: (row, read)})` holds articles and
+  their reads in memory, for a replay that writes no read. An article whose read does not
+  validate gives no mention (logged `er.article_mention_unreadable`). `ArticleScrapingStatus`
+  lives in `models.article`.
+- **The article applier** (`resolution.article_links.ArticleLinks(db, store, switches=)`,
+  `ensure()`): `apply(resolutions, policy=, now=, run_id=)` links each article answered
+  `is` by a method the policy places (the document pass's `apply`); `follow(feed, cases,
+  policy=)` moves or clears links as cases change, `cases` read over every lane
+  (`CaseStore(store, shards=, shard=None)`). Each write is a compare-and-set on
+  `sales.article.company_id`; a link moves `NOT_LINKED` to `PROCESSED`, an unlink back.
+  Nothing is written while `apply.article_bot` is not `on`: `apply` counts `would_link` and
+  keeps each article's last link in the row store (`PENDING`,
+  `er_document_links_article_bot`), written by the first pass once it is on; the feed
+  waits at its cursor. A link is a belief with no marker column (D5).
+- **The name research rung** (`resolution.name_research.NameResearchStage`,
+  `stage.name_research`, off until switched on): one web search per case and 30-day window
+  through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
+  become candidates, the others are read and shown to the judge as `S1..S3`
+  (`site_options.HeldSites`), with no registry candidate too. Every LinkedIn page a site
+  declares reaches its row; no publisher of the case's documents is a site. A search or
+  fetch still running makes the mention wait, and the judge with it (`HeldSites.wait`,
+  `done`); one the research API refuses for now fails the rung for the mention (held,
+  asked on a later pass; the judge still answers). Stage 9 creates a row on a site the
+  judge picked, asked twice, only while the judge's switch is `on`, when the site's own
+  words name the company (`site_options.names_the_company`): the answer is
+  `Method.JUDGE` with the judge's confidence. `CreateStage.proposal(mention)` says what
+  it would create.
+- **The document pass as a dry run** (`resolution.document_dry_run.dry_run_documents(source,
+  refs, db=, store=, stages_for=, shards=, rounds=, between=)`): the mentions through the
+  whole ladder, the name research rung included (`DOCUMENT_LADDER_BOARD`, in memory), no
+  creation, nothing recorded. Waiting mentions are asked again `rounds` times, `between`
+  seconds apart. Each `DryDocument` is `linked`, `found_on_site` (placement's read-only key
+  lookup finds a row on the judged site), `created` (stage 9's proposal), `held`, or its
+  verdict. `DocumentsDryRun.markdown(run_id=)` and `.rows()` report it; calls are recorded
+  with sub-process `documents_dry_run`.
+- **Order**: migration `20261203d` before any service runs a core whose `Article` model
+  has `company_mention`; the judge's site options need its ledger version with them.
+
 ### Email word lists
 
 Three tables in the `mappings` schema hold the words simpl_core's email checks
