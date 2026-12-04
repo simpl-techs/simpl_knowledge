@@ -2906,7 +2906,7 @@ differently:
 |---|---|---|
 | `ambiguous` | several candidates, nothing to choose between them | they are already loaded — often duplicates, so merge. **Never create**: the claim is probably one of them |
 | `blocked` | a candidate contradicted the claim on a trusted field | do not link to it — but creating is right, the contradiction is evidence of a *different* entity |
-| `insufficient_signal` | nothing found | enrich, then retry; safe to create |
+| `insufficient_signal` | nothing found | enrich, then retry; safe to create, unless its `reasons` carry `CROWDED_KEY`: more than `MAX_HOST_CANDIDATES` rows hold the key, so it is held and nothing is created |
 
 **Branch on `action`, not on `is_match`.** Read as a boolean, three distinct
 refusals collapse into "no objection, go ahead" — which is how a refusal to link
@@ -4259,7 +4259,10 @@ created. `identity_key` is unique and reused, so getting this wrong would pin
 every future sighting of that identity to the fabricated row permanently. An
 `insufficient_signal` outcome that still carries candidates escalates the same
 way — the resolver found rows it declined to link (an exact name match under
-`propose_by_name`), and creating alongside them has the same effect.
+`propose_by_name`), and creating alongside them has the same effect. So does one whose
+`reasons` carry `CROWDED_KEY`: more rows than `MAX_HOST_CANDIDATES` hold its key (a
+marketplace's site, a group's shared domain), none is named, and a row made there would be
+one more among them (`unmatched_placement`; `resolve_or_create` follows it too).
 
 Two tiers, decided by what the claim carried. **Company evidence present** (a
 corporate domain, or a name) creates a real `sales.company` row with
