@@ -429,15 +429,23 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   - `gcp_er_resolve_flow` (hourly at :35 UTC, `claims: true, graphia: false`): the
     product's pending claims resolved and settled on their placeholders. The flow's
     defaults (`claims=False`, `graphia=True`) run Graphia's units instead; that pass has
-    not run yet;
+    not run yet. `documents=True` adds one document pass for the articles the article bot
+    staged (`er.service_documents`), written to the articles only once
+    `apply.article_bot` is on (until then the links are kept and written by the first
+    pass after); it is not in the schedule;
   - `gcp_er_recheck_flow` (hourly at :50 UTC): the fixer, whose relay copies the service's
     merges into Graphia's feed; its measurement (`measure: true`) is run by hand only and
     moves no switch;
   - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
     that arrived by itself, then the links compacted. No model;
-  - started by hand: `gcp_er_claims_dry_run_flow` and
-    `gcp_er_reading_replay_flow` (what the claims and the site readings would settle,
-    written nowhere).
+  - started by hand: `gcp_er_claims_dry_run_flow`, `gcp_er_documents_dry_run_flow` and
+    `gcp_er_reading_replay_flow` (what the claims, unlinked articles read again and the
+    site readings would settle, written nowhere).
+- The article bot (`gcp_article_an_flow`) with `use_agent_framework=True` (off by
+  default) reads each article's company with the agent framework pipeline
+  `article_company_reader` (ledger `article_analyzer_root`, seed 221, inert), which keeps
+  it on `sales.article.company_mention`, links it as before, and stages each article left
+  unlinked or linked by anything but a key for entity resolution's document lane.
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
   entity resolution's name stages: checked examples from posts a Graphia variant read that
   tag a company (simpl_core `graphia.tag_examples`, row-store dataset
