@@ -2849,7 +2849,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   specific company name; a short, common-word or generic one, and a person's name, only
   inside a customer, an author company or a country, else alone.
 - `register` attaches each named mention (`er_case_mentions`) once and counts it as
-  support. `of_mentions` reads cases without writing.
+  support. A mention attached to another case (its name or partition changed since) moves
+  to its case now: that case counts it, the one it left no longer does, and the returned
+  case is the new one. `of_mentions` reads cases without writing.
 - `decide` appends a decision (`er_case_decisions`, id made from its inputs, superseding the
   case's last) and one `er_link_uses` row per link of its chain; a closing verdict
   decides the case, `unknown` and `absent` leave it open. A reused answer is refused.
