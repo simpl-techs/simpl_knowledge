@@ -17,7 +17,7 @@ required_when: |
 
 ## What this library is
 
-`simpl_foundry` tracks model training in Postgres and runs it. It owns the `training` schema and its migrations, as `simpl_tracker` owns `cost_tracking`. It depends on `simpl_orm` and `simpl_tracker`; `simpl_core` and training repositories such as `entrex` sit above it. It imports neither `simpl_core` nor `simpl_ia`.
+`simpl_foundry` tracks model training in Postgres and runs it. It owns the `training` schema and its migrations, as `simpl_tracker` owns `cost_tracking`. It depends on `simpl_orm` and `simpl_tracker`; `simpl_core` and training repositories such as `entrex` sit above it. It imports neither `simpl_core` nor `simpl_ia`, except `simpl_foundry.labelling.agents`, which walks labelling pipelines on simpl_core's agent framework with the `agents` extra.
 
 ## Installation
 
@@ -30,6 +30,7 @@ poetry add "simpl-foundry[gcp,hf] @ git+https://github.com/simpl-techs/simpl_fou
 | `gcp` | `google-cloud-storage`, `google-auth` | `gs://` artifact roots and sources, Batch and Cloud Run jobs |
 | `hf` | `transformers` | `simpl_foundry.integrations.hf` |
 | `lightning` | `lightning`, which brings `torch` | `simpl_foundry.integrations.lightning`, `simpl_foundry.integrations.devices`; `simpl_foundry.integrations.lightning_cli`, with the `jsonargparse[signatures]` it needs |
+| `agents` | `simpl-core` | `simpl_foundry.labelling.agents` and `labelling run`: labelling on simpl_core's agent framework |
 
 Install it; do not only put `src` on `PYTHONPATH`. Source readers are found through installed entry points, so without the package's metadata a recipe has no `files` or `table` kind.
 
@@ -286,7 +287,7 @@ def test_a_reader_bound_to_a_local_store(store):
 
 ## What this library does NOT do
 
-- Does not call models or serve them: model calls go through `simpl_core`'s agent framework, and serving is elsewhere.
+- Does not call models or serve them: model calls go through `simpl_core`'s agent framework (`labelling run` walks a task's pipeline there), and serving is elsewhere.
 - Does not hold the `experiment_*` agent tools or the `row_store` reader: `simpl_core` does.
 - Does not activate a model.
 - Does not apply migrations.

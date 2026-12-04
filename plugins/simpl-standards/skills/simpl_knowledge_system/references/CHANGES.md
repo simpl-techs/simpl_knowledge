@@ -1,3 +1,4 @@
+- `2026-12-04` sync `simpl-techs/simpl_foundry` @ `8214afb` → `simpl_foundry-context` **v0.1.7**
 - `2026-12-04` sync `simpl-techs/simpl_outreach` @ `530de40` → `simpl_outreach-context` **v0.1.2**
 - `2026-12-04` sync `simpl-techs/simpl_core` @ `6138a37` → `simpl_core-context` **v1.0.388**
 - `2026-12-04` sync `simpl-techs/simpl_flow` @ `a551bbc` → `simpl_flow-context` **v0.1.124**
