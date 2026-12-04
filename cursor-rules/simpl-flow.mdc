@@ -125,7 +125,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `params.maintenance` (`MAINTENANCE_SETTINGS`: `sweep`, `target_rows_per_fragment`,
   `max_rows`, `cleanup_older_than_days`, `stalled_after_minutes`, and `deferred_indexes`:
   declared indexes left unbuilt on purpose, which health does not report, e.g. landing's
-  `text_idx` until a backfill ends, migration 117). It sweeps nothing. The same flow's
+  `text_idx` until a backfill ends, migration 117). Health counts a row's small
+  fragments against its `target_rows_per_fragment` when it sets one (2.5.474). It
+  sweeps nothing. The same flow's
   second deployment, `gcp_search_index_sweeps` (`datasets: []`, so no dataset and no
   writer lease; 1 vCPU, 2 GiB, a 4-hour job guard), runs at 02:30 UTC (`sweep: true`)
   the sweep of every active kind that has one (posts: the posts that changed or went
