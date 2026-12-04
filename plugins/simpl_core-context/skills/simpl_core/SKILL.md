@@ -7032,7 +7032,9 @@ await posts.build_index("vector")            # sections of a declared vector or 
   segments like a binary counter, at most `INDEX_SEGMENT_MAX_ROWS` (2M) rows and
   `INDEX_MERGE_MAX_BYTES` (64 MiB) from `INDEX_SEGMENTS_PER_MERGE` (64) segments a
   merge (its memory is about six times the bytes it reads); segments the size of a commit's
-  always merge, and a backlog of them merges over successive runs. Every segment is
+  always merge, and a backlog of them merges over successive runs. A flat run of
+  segments (a table copy's commits, which maintenance skips while the copy holds the
+  lease) merges too, even behind a smaller newest one (0.8.660). Every segment is
   built within those caps: rows outside the indexes (a commit's, or a bulk build's
   backlog through `index_pending`) and a new index on a filled table are built in
   pieces of at most 2M rows, fewer when the index's bytes per row would put a piece over
@@ -7731,7 +7733,9 @@ groups = await searcher.run_hybrid_groups(dense, text, {"language": ["it"]}, lim
   state. Clearing it lets one run hold the document twice.
 - `Dataset.health()` reads, from the manifest, what maintenance has left
   (`DatasetHealth`: small and held fragments, rows outside the indexes, the most
-  segments in an index); `problems()` names what is past normal.
+  segments in an index); `problems()` names what is past normal. Pass
+  `target_rows_per_fragment` when `maintain` gets one (a table's own compaction
+  target): small fragments are counted against it (0.8.660).
   - **What it costs:** each fragment's id sequence lives in the manifest, which every
     commit rewrites.
   - **Index types:** use BTREE, BITMAP and NGRAM only; zone map, bloom filter and FM
