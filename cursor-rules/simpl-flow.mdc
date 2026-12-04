@@ -432,12 +432,11 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     defaults (`claims=False`, `graphia=True`) run Graphia's units instead; that pass has
     not run yet;
   - `gcp_er_recheck_flow` (hourly at :50 UTC): the fixer, whose relay copies the service's
-    merges into Graphia's feed; its daily measurement (`30 4 * * *`, `measure: true`)
-    ships off;
+    merges into Graphia's feed; its measurement (`measure: true`) is run by hand only and
+    moves no switch;
   - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
     that arrived by itself, then the links compacted. No model;
-  - started by hand: `gcp_er_scorer_flow` (the scorer trained, replayed and saved as the
-    next version), `gcp_er_claims_dry_run_flow` and
+  - started by hand: `gcp_er_claims_dry_run_flow` and
     `gcp_er_reading_replay_flow` (what the claims and the site readings would settle,
     written nowhere).
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
@@ -449,9 +448,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   each mechanism alone per segment, with Wilson lower bounds; each mechanism's bound is
   recorded as `resolution.reading.replay_lower`. It calls no model, unless started with
   `judge=true` (and `record=false`): then the first `judge_sample` examples (1,500) go
-  through the name stages, the judge and its check (Jev) in shadow (simpl_core
-  `resolution.judge_replay`), the models asked and paid (sub-process `judge_replay`),
-  `judge_version` the ledger version both are asked under; the artifact is
+  through the name stages and the judge in shadow (simpl_core
+  `resolution.judge_replay`), the judge asked and paid (sub-process `judge_replay`),
+  `judge_version` the ledger version it is asked under; the artifact is
   `er-judge-replay`.
 - `gcp_open_graph_flow` (no schedule, started by hand) labels LinkedIn posts with
   llmgraph (LangChain's `LLMGraphTransformer`) once per teacher, as training data. A
