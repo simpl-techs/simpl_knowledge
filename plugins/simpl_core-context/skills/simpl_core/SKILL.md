@@ -1578,6 +1578,20 @@ contract: a missing or non-numeric operand on either side never matches.
 `output_constraints` accept a dotted key that walks through declared `object`
 fields, or into a `dict` field.
 
+**A producer's answer can be read by its caller inside the model call.**
+`execute_agent(..., output_check=check, output_corrections=1)`, for an `llm_agent`
+producer only (`ValueError` otherwise): `check` (`agent_framework.output_check.OutputCheck`)
+takes each answer the output model accepts, as a dict, and returns why the caller cannot
+use it, or `None`. A reason goes back to the model as a corrective retry in the same run,
+at most `output_corrections` times; after that the answer is returned as it is, for the
+caller to refuse, and the call does not fail. Use it for what the output schema cannot
+state (a ref the inputs never showed, a value the caller's domain refuses); a fixed list
+of values belongs in the schema (`enum`, `list[enum]`). Each correction is one more model
+request and spends one of the answering model's invalid responses
+(`max_invalid_responses`, else `retries + 1`): keep `output_corrections` below that
+budget, or the chain moves on to its next model. The check is called on the final answer
+last, so a caller may keep what it read there.
+
 **A failed producer call says what kind of failure it was.**
 `AgentExecution.require_output()` raises `ProducerCallFailed`, a `RuntimeError`
 with the message it always had (so `except RuntimeError` and rescue chains keyed
@@ -1672,6 +1686,59 @@ call `node_run.record_node_run_late(handle)` first and write only if it returns
 `True`.
 
 Full guide: `docs/agent_framework/11-operating-it.md#turning-the-audit-off`.
+
+### One agent on several models: `model_variants`
+
+An `llm_agent` that must run on a cheaper or a stronger model for some walks keeps
+one definition and declares variants, never a second definition per model:
+
+```yaml
+- kind: agent_definition
+  id: message_writer
+  agent_kind: llm_agent
+  model: *writer_model                       # the definition's own settings
+  timeout_seconds: 120
+  default_fix_strategy: {target: producer_rewrite, max_iterations: 2}
+  model_variants:
+    lite: {model: *writer_lite_model, timeout_seconds: 240, max_iterations: 3}
+    escalation: {model: *writer_high_reasoning_model}
+  model_variant_key: {resolver: verdicts, path: voice_profile_lookup.writer_model_chain}
+  escalate_on_last_iteration: escalation     # optional
+```
+
+- A variant replaces only the model, and the time budget and rewrite cap when it
+  states them. Prompt, inputs, output schema and checks stay the definition's.
+- `model_variant_key` is read through the resolver registry. A missing value runs
+  the definition's own settings; a value that names no variant does too, logged as
+  `agent_framework.model_variant.unknown`.
+- `escalate_on_last_iteration` runs the last rewrite the cap allows on that variant,
+  on top of the selected one (`AggregatedFeedback.last_iteration` marks it). The
+  first call never escalates, and the escalation variant may not set
+  `max_iterations`.
+- The engine reads the selected variant's cap. A host that builds the agent's call
+  itself builds it from `definition_for_call(definition, resolver_context=...,
+  feedback=...)`, the one place the choice is made; it never swaps definitions.
+- A host the walk only tells which variant it selected (simpl_core's drafting walk
+  does, through its `run_agent`) runs it with `execute_agent(...,
+  model_variant=<name or None>, last_iteration=<bool>)` or `execute_agent_stream(...)`
+  with the same two keywords; both build the definition with
+  `definition_for_variant(definition, variant=, last_iteration=)`, the same choice
+  without a resolver context. A name the definition does not declare runs its own
+  settings, logged as `agent_framework.model_variant.unknown`. Leaving both out runs
+  the definition as before. A call given `model_policy` runs on that policy whatever
+  the two keywords say.
+- Refused: variants on any other kind, a key or an escalation with no variants, a
+  variant nothing can select, and (at publish) a bare model name in a variant.
+- The selection is logged (`agent_framework.model_variant.selected`), and each
+  `agent_runs` row records the variant its call ran on in `model_variant` (`NULL`: the
+  definition's own settings), beside the model that answered. The definition a call
+  runs on names it (`definition.running_variant`, set by `apply_model_variant` on the
+  copy it returns, never authored, dumped or hashed), and every audit reads it from
+  there: `LLMAgent.audit_snapshot()` (`ProducerAuditSnapshot.model_variant`), the
+  engine's producer rows, `DbAgentRunRecorder`, `execute_agent`'s `audit["model_variant"]`.
+  A host that builds its agent from `definition_for_call` / `definition_for_variant`
+  records it with no code of its own. Needs the column:
+  `migrations/20261130120600_strategy_planner_and_agent_framework.sql`.
 
 ### Cost per pipeline run
 
@@ -1996,6 +2063,149 @@ Full guide: `docs/agent_framework/11-operating-it.md#prompts`.
 
 Full guide: `docs/agent_framework/`.
 
+### Catalogs: a host's own rows in the policy (`catalog_entry`)
+
+A host keeps rows of its own vocabulary (outreach's message intents) in the policy, so
+they are versioned, pinned and rolled back with the prompts, as `catalog_entry` entries.
+The framework never reads their `spec`: the host registers a pydantic model for each
+catalog it defines, and the framework validates against it.
+
+```yaml
+  - kind: catalog_entry
+    catalog: message_intent          # [a-z][a-z0-9_]*
+    id: decline_with_reason          # unique within its catalog; no ":"
+    version: 1
+    spec:                            # validated by the model registered for the catalog
+      states: [normal]
+      ask_effect: remove
+    is_active: true
+```
+
+```python
+from pydantic import BaseModel, ValidationInfo, model_validator
+from simpl_core.agent_framework.catalogs import CATALOG_ENTRY_ID, CatalogRegistry
+
+@CatalogRegistry.register("message_intent")   # on import, once per name
+class MessageIntent(BaseModel): ...           # sees the entry's id in its validation
+                                              # context, under CATALOG_ENTRY_ID
+
+entries = await entry.loader.catalog_entries("message_intent")   # {id: MessageIntent}
+```
+
+- **Publish.** Where a version enters the ledger (`af_config_migrate`, and
+  `ConfigVersionRepository.insert_version`, both through `validate_new_version`), an entry
+  is refused (`CatalogEntryError`, a `ConfigAuthoringError` and a `ValueError`, nothing
+  written) when its envelope is malformed, its id repeats one of its catalog in the
+  document, or its `spec` fails the model of a catalog the publishing process registered.
+  Any process may publish (the dashboard's API imports no host), so a catalog the process
+  did not register is checked by its envelope alone there, and the boot of the process
+  that runs the version checks it against the model. The seed generator runs with the
+  host's modules and refuses a catalog with no model (`require_catalog_models=True`): on
+  the command line, `simpl_core af_config_migrate ... --register <module>` (repeatable); a
+  repository that writes its own seeds calls
+  `validate_new_version(content, require_catalog_models=True)` after importing it.
+- **Projection and load** check only the envelope (`schemas.CatalogEntrySchema`), never the
+  registry, so a process that reads no catalog projects and loads a version holding one.
+  The row's `element_key` is `<catalog>:<id>` (`schemas.catalog_entry_key`): an id is
+  unique within its catalog, so two catalogs, or a catalog and an agent, may share one.
+  An unchanged entry is one row shared by every version that holds it.
+- **Read.** `Loader.catalog_entries(catalog)` returns the entries of the version the loader
+  is pinned to, by id in id order, each `spec` parsed by the registered model
+  (`catalogs.parse_catalog_entry(catalog, entry_id, spec)`); activating an earlier version
+  brings its entries back. It raises `RegistryKeyError` for a catalog nobody in the process
+  registered and `ValidationError` for a row its model refuses. `Loader.validate_boot()`
+  fails on an active entry of a catalog the process registered that its model refuses (an
+  entry published where the model was not registered, or code that changed under stored
+  rows); a catalog the process did not register is not checked there.
+- No policy limit measures a catalog entry.
+- **Deploy order.** Apply `migrations/20261130120600_strategy_planner_and_agent_framework.sql` (the
+  `graph_element_kind` value `catalog_entry`) before any service projects a version holding
+  a catalog entry, or a loader without a manifest asks for a catalog. An engine older than
+  this release marks such a version failed at projection, so every service that resolves the
+  config key runs this release first.
+
+### One context per run (`context_value`, `RunContext`)
+
+A run (an outreach walk, a planning turn) reads its data through one
+`context_model.RunContext` instead of every node querying on its own. Its catalogue is a
+version's `context_value` entries (`schemas.ContextValueSchema`), else the values the
+host's code registers with its loaders (`ContextCatalogue.from_code`):
+
+```yaml
+  - kind: context_value
+    id: connection.open_call          # dotted, scope first
+    description: "The recorded call whose follow-up this connection waits on."
+    scope: connection                 # process, customer, identity, company, person, connection, walk
+    policy: lazy                      # start, lazy, fresh (+ fresh_at), process, derived (+ derived_from), produced (+ produced_by, path)
+    loader: context_read.fetch_open_call
+    type: context_read.fetch_open_call
+```
+
+- **Load once, record everything.** `RunContext.get(value_id, key)` loads a value once per
+  run and key by its policy (`start` in `start()`, `lazy` on first read, `fresh` again at
+  each visit of a node or stage in `fresh_at`, `process` once per process, `derived` from
+  its sources), and records every load with its value, reader and node
+  (`ContextRecord`). A value read from stored messages is recorded by the ids of its
+  rows, never its text (its loader's `ContextRecordForm`, keyed by loader, so a version
+  that declares another type still records by reference; `services/outreach/message_refs`
+  for message and draft rows). `flush(sink)` writes the record after the run, best
+  effort; `ContextRecordStore` keeps one JSON object per run under
+  `context_records/<date>/<run_id>.json` in a bucket (`CONTEXT_RECORD_URI`, needs the
+  `parquet` extra's `google-cloud-storage`) or a local folder, and
+  `record_store_from_env()` builds it once, never raising. Nothing is deleted. A
+  `RunContext(replay=record)` serves the loads from a record, reading text back from its
+  rows, decrypted; a row gone or changed raises `ReplayDataMissingError` (the replay is
+  impossible for missing data), which `watching_replay()` collects for a replay tool.
+- **Readers.** The engines set the reader (`reading_as`): the coordinator a node's
+  agent, the validation engine each validator, the routing engine each row; host code
+  names itself `host`. In a version that declares its catalogue every agent, validator and
+  routing row declares `reads` (an agent's default projection's `values` count as its
+  reads) and `writes` for what it changes. A live run (`strict_reads=False`, the walk and
+  the planner) serves a read it does not declare, records it (`ContextRecord.undeclared`)
+  and alerts (`agent_framework.context_model.undeclared_read`); a strict run (the
+  default: tests, replays) raises `UndeclaredReadError`, an error check in a validator,
+  never "unresolvable". A value the code registers that a declared catalogue lacks is
+  served the same way in a live run, from the code's own entry, and alerted once
+  (`agent_framework.context_model.undeclared_value`); a strict run raises
+  `UnknownContextValueError`.
+- **Everywhere or nowhere.** A version with no `context_value` declares no `reads`
+  anywhere and runs as before (unchecked, still deduped and recorded); a half-declared
+  version is refused at publish (`authoring.context_model.enforce_context_model`, through
+  `validate_new_version`) and at boot (`Loader._validate_context_model`). Any process may
+  publish, so publish checks what the document alone decides, plus every `fresh_at` name
+  being a node of the document's pipelines or a planning stage simpl_core registers
+  (`ContextStageRegistry`); the boot of the process that runs the version checks the
+  rest: each value names a registered loader whose caps it sets exactly and a registered
+  type, and a value a `context` input reads is one its loader loads from a single key.
+- **Routing reads lazily** in a declared run: a row's inputs resolve as its condition reads
+  them, so a row whose condition fails never resolves the inputs it did not read. A row
+  that holds resolves the rest before it routes and is skipped if one cannot be resolved,
+  as the eager path skips it, so both route alike. Other runs resolve every input first.
+- **A read service method as a value.** `context_reads.context_read(value_id, scope=...,
+  description=..., loader_prefix=..., record_form=...)` decorates a method of a class built on one
+  `AsyncSession`. While a run is bound (`bound_run_context`), the first call for a set of
+  arguments runs on its caller's own instance and session and later calls get a copy of
+  the same value; unbound, the method runs as before. Declare only reads nothing the run
+  writes changes, or make them `fresh`.
+- A `{resolver: context, path: <value id>}` input reads a value by its whole id, with the
+  run's key for its scope (a read service method's one argument).
+- `fresh_at: ["*"]` (`EVERY_READ`) loads a value again at every read (a read of what the run
+  writes).
+- **Shared with the planner** (`services/outreach/`): `language_resolution` (the language a
+  message is written in), `thread_counts` (what a touch, a send, a reply is, one definition
+  in code; `unanswered_count`), `pending_work` (open draft, open card, awaiting the seller,
+  in flight), and `first_write` (who SimpL may write to first: the walk's admission rules
+  and their exemptions, among them the positive-signal stop on a person whose stage is
+  Meeting Booked or Negotiation while the seller keeps `positive_signal_detection` on, which the
+  walk's gate keys and the planner both call; the
+  planner's `company_refuses_first_write` and `connection_refuses_first_write`), with the
+  reads behind it in `connection_rules` and one provider of its facts for a single
+  connection, `connection_facts.ConnectionFacts(session, ulc_id, now=...,
+  inbound_in_batch=..., after_call_open=...)`, which the walk reads instead of its own.
+- **Deploy order.** Apply `migrations/20261130120600_strategy_planner_and_agent_framework.sql` before any
+  service projects a version holding a context value. The loader filters the kind in
+  Python, so a service boots on a database without it.
+
 ### Alerting
 
 Every exception the framework handles is classified in one place,
@@ -2255,7 +2465,7 @@ It is the sole supported YAML seed generator; do not restore or alias retired
 simpl_core af_config_migrate \
     --yaml path/to/policy.yaml --dest migrations/ \
     --config-key my_root --version 3 --parent 2 --prefix 20260807 \
-    --summary "one line on what changed" [--activate]
+    --summary "one line on what changed" [--activate] [--policy-limits-off "why"]
 ```
 
 ```python
@@ -2269,8 +2479,11 @@ git `user.email` unless you pass `--created-by` or set
 `AGENT_FRAMEWORK_LEDGER_CREATED_BY`.
 
 It refuses, writing nothing, when the document fails the authoring gates, when
-it is identical to its parent, or when the target files already exist (pass
-`replace=True` only for a version applied nowhere).
+it is identical to its parent, when the target files already exist (pass
+`replace=True` only for a version applied nowhere), or when it makes a policy limit
+worse than its parent for an enforced config key (see Policy limits below).
+`--policy-limits-off REASON` (`policy_limits=PolicyLimitsOff(reason=...)`) writes it
+anyway and prints the reason with every violation it lets through.
 
 `--config-kind model_catalog` (`config_kind='model_catalog'`, key `model_catalog` only)
 seeds a model catalog version: the document passes the catalog's write gate instead of
@@ -2299,6 +2512,185 @@ Both need the `agent-framework` extra — they validate through the framework's
 schemas. `import simpl_core` itself stays free of that dependency; the cost is
 paid on first access to either name.
 
+### Policy limits: refused at publish, reported at boot
+
+Structural limits bound what a policy declares. Each is a `PolicyLimit` row
+(`warn_at`, `fail_at`: a value at or above `fail_at` is a violation, one at or above
+`warn_at` a warning that never fails) in `DEFAULT_POLICY_LIMITS`:
+
+| Limit id | Measures | Warn | Fail |
+|---|---|---|---|
+| `pipeline_nodes` | nodes in one pipeline | 12 | 20 |
+| `routing_rows_per_position` | routing rows on one node and step | 15 | 25 |
+| `routing_priority_ties` | rows of one position and priority that can both hold with a row leading elsewhere, on `node[step]@priority` | — | 2 |
+| `when_clauses` | predicates in one condition (routing row, the edges between two nodes together, validator, invariant, a fragment's entries in one composition together, output constraint); a named condition counts its definition's predicates | 4 | 6 |
+| `prompt_definition_chars` | one prompt body, before injection | 12,000 | 24,000 |
+| `composed_prompt_chars` | a composition's core plus every fragment, or a definition an agent names directly | 20,000 | 40,000 |
+| `output_schema_chars` | one `output_schema` as compact sorted JSON | 8,000 | 16,000 |
+| `output_schema_copies` | agents declaring one identical `output_schema`, on each of those agents | — | 2 |
+
+A `PolicyLimitGate` holds the table (default `DEFAULT_POLICY_LIMITS`), a
+`LimitBaseline` of the violations tolerated, and `strict_boot`. A violation the
+baseline does not hold, or one measuring more than its entry, fails; one at or below
+its entry is tolerated (below: reported as `improved`, so the entry can be lowered);
+an entry with no violation left is `stale`. `PolicyLimitGate.against_parent(parent_text)`
+is the gate whose baseline is the parent document's own violations, so the limits only
+ratchet.
+
+`ConfigVersionRepository.insert_version` always measures. Without `policy_limits` it
+compares the new version with its parent (the version `parent_version` names, else the
+active one of the config key): a new or worse violation raises `PolicyLimitError` for a
+key in `LIMIT_ENFORCED_CONFIG_KEYS` (`outreach_root`, `strategy_root`) and nothing is
+written; for any other key it is logged as
+`agent_framework.config_ledger.policy_limits_exceeded` (warning) and the version is
+written. With no parent to compare with (none named and none active, or one the limits
+cannot read), the bare limits are the measure, refused or logged the same way: a first
+version of an enforced key over the limits is refused (`PolicyLimitError.no_parent` says
+why there was no parent). A `parent_version` the key does not have in the ledger raises
+`UnknownParentVersionError` (`config_ledger.publish_checks`, a `ConfigAuthoringError`)
+and nothing is written. Content the limits cannot read is logged as
+`policy_limits_unmeasured` and written. `policy_limits=PolicyLimitsOff(reason="...")`
+writes without measuring and logs `policy_limits_off` with the reason; the ledger row
+has no field for it.
+
+`insert_version` parses the content once and the parent's once, in a worker thread
+(`asyncio.to_thread`), so a large policy does not hold the caller's event loop. A
+caller that already parsed a document uses the parsed forms, which refuse exactly as
+the text forms do: `validate_new_entries(entries)`, `policy_surface_from_entries(entries)`,
+`enforce_surface_routing_checks(surface)`, `enforce_surface_policy_limits(surface, gate)`,
+or all three checks with `config_ledger.publish_checks.check_new_version(config_key=,
+version=, content=, policy_limits=, parent=ParentDocument(version, content) | None,
+model_catalog=<the model catalog's text> | None)`, which reads the catalog's text only
+for a document that names a canonical model or a bucket.
+
+`af_config_migrate` does the same against the parent's document, rebuilt from its seed
+in `dest` (`seed_document`): refused (`PolicyLimitError` naming the parent, no file
+written) for an enforced key; for any other key the violations are printed to standard
+error as `warning:` lines and the seed is written. With no seed of the parent in `dest`
+(a first version, or one published straight to the database), or a parent the limits
+cannot read, the bare limits are the measure, refused or printed the same way. A
+document the limits cannot read is written unmeasured. `MigrationFiles.limits` is the
+result, `limits_parent` the version compared with (`None` when nothing was), and
+`limits_warnings` the printed lines. With `PolicyLimitsOff` it refuses nothing, prints
+the reason with the violations and writes it into the seed's summary comment. A
+repository that writes its own seeds calls the same rule: `seed_limits(content,
+migrations_dir=, config_key=, parent=, policy_limits=None) -> SeedLimits(result,
+parent, warnings, set_aside_reason)` (from `simpl_core.agent_framework.ledger_migrations`;
+`parent=None` for a first version), which raises `PolicyLimitError` or returns the
+lines to print, and prints nothing; `SeedLimits.seed_summary(summary)` is the summary
+its seed states, with the reason when the limits were set aside. `validate_boot`
+without a gate measures nothing.
+
+```python
+from simpl_core.agent_framework.authoring import (
+    PolicyLimitGate, enforce_policy_limits, policy_surface_from_document,
+)
+
+# A seed generator holding the parent and the new document, offline:
+gate = PolicyLimitGate.against_parent(parent_text)
+result = gate.evaluate(policy_surface_from_document(new_text))  # failures: new or worse; improved
+enforce_policy_limits(new_text, gate)                        # or refuse: PolicyLimitError
+af_config_migrate(...)                                       # publish: against its parent's seed
+await repo.insert_version(...)                               # publish: against its parent
+await entry.loader.validate_boot(llm_client_resolver=r, policy_limits=gate)  # boot: reports
+```
+
+- **Publish** (`af_config_migrate`, `ConfigVersionRepository.insert_version`, or
+  `enforce_policy_limits(content, gate)` for a repository that writes its own seed)
+  raises `PolicyLimitError` (a `ConfigAuthoringError` and a `ValueError`) naming each
+  failure, and its `parent_version` when the parent was the baseline (`no_parent` when
+  there was none to compare with), and writes nothing. Against the parent, or with no
+  parent, the message says to shrink or split the element, how that path sets the limits
+  aside with a written reason (`set_aside`: `policy_limits=PolicyLimitsOff(reason=...)`,
+  or `--policy-limits-off REASON` on the command line), and that what the version lets
+  through becomes the measure for any version that follows it: later versions may keep
+  those sizes but not grow them. `error.for_publisher(how)` rewords it for a caller with
+  another way, `None` for one with none. `MigrationFiles.limits` and the returned `RatchetResult`
+  carry the tolerated, improved, stale and warning findings. Content that does not parse
+  is left to projection.
+- **Boot** (`Loader.validate_boot(policy_limits=gate)`) never refuses a version that
+  is already live: a failure is logged as `agent_framework.loader.policy_limits_exceeded`
+  (warning channel, with `new_count` and `worse_count`) and the load continues. A
+  version published before the gate, or before its baseline was lowered, is reported
+  the same way: the ledger does not record which gate a version passed. `strict_boot=True` makes it a boot failure.
+  Every check logs `policy_limits_checked` with the stale and improved entries.
+  `Loader.policy_surface()` returns what boot measures.
+- `LimitBaseline.tightened(result)` drops stale entries and lowers improved ones.
+  Output schemas are compared as loaded, so agents sharing one schema through a YAML
+  anchor count as copies.
+
+### Conditions: `any`, `not`, named conditions and routing cases
+
+Every `when` (routing row, edge, prompt fragment, validator `when`, invariant
+`condition_failed`, output constraint `when`/`require`) is a mapping with exactly one
+of `all: [...]`, `any: [...]` (non-empty), `not: <member>` or `condition: <name>`. A
+member is a predicate `{key, op, value}` or another such mapping. `{all: [...]}` of
+predicates means what it always meant, and dumps and hashes as before.
+
+```yaml
+- kind: condition                      # defined once, referenced by name anywhere
+  id: autonomous_turn
+  when:
+    all:
+      - {key: trigger_family, op: not_in, value: [inbound, seller_message]}
+
+- kind: routing_declaration
+  id: wait-min-gap
+  # scope_owner, node, step, priority, route as usual; requires resolves every fact read
+  when:
+    all:
+      - {condition: autonomous_turn}
+      - any: [{key: seller_paused, op: eq, value: true}, {key: coordination_active, op: eq, value: false}]
+      - not: {key: days_since_last_outbound, op: gte_key, value: min_gap_days}
+  cases:                               # facts in, the position's route out
+    - facts: {trigger_family: follow_up, seller_paused: true, days_since_last_outbound: 1, min_gap_days: 2}
+      route: wait_no_action
+```
+
+- **Evaluation** (`routing_conditions.explain_when(clause=..., facts=...)`, pure,
+  returns `ConditionOutcome(holds, value, decided_by)`): a predicate holds as before,
+  a missing or null key read as null. `not X` holds only when X is known false: a
+  missing or null fact, a non-number under a numeric operator, or a missing key named
+  by `gte_key`/`not_member` makes X unknown, and `not` of unknown does not hold. The
+  presence operators (`empty`, `not_empty`, `is_null`, `is_not_null`) are never
+  unknown. `evaluate_when` is `explain_when(...).holds`. `decided_by` lists the
+  deciding predicates as `path`, `key`, `op`, `value` (`true`/`false`/`unknown`),
+  never the fact itself, e.g. `all[0].condition:autonomous_turn.all[0]`.
+- **`RouteVerdict.decided_by`** carries the winning row's `decided_by`; empty for the
+  default verdict and for `all: []`.
+- **Named conditions** are bound when the document is validated
+  (`authoring.condition_binding(entries)`, passed to `validate_entry(...,
+  conditions=)`): each reference is stored as `{condition, definition}`, so stored
+  rows evaluate on their own. `condition` entries are not projected into rows.
+- **Cases** are checked at the row's `node` and `step`, scope from the facts'
+  `channel`/`trigger_type`/`mode`, rows by ascending priority, `pending_dispatch` when
+  none holds (`authoring.check_routing(rows)`, `route_for_facts`, `rows_selected_at`).
+  Each row reads only what the routing engine gives it: the scope, the keys its
+  `requires` resolve (null when the case lacks them), `is_referral` (false when
+  unstated) and the six auto-approval preference facts when the case states any. A row
+  that reads a fact must require it, or its case fails as it would at run time.
+- **Where errors fire.** Unknown name, cycle, duplicate `condition` id, malformed
+  group or case: schema errors, refused by `af_config_migrate`
+  (`ConfigAuthoringError`), left by `insert_version` to projection, which marks the
+  version failed. A failing case: `RoutingCheckError` (a `ConfigAuthoringError` and
+  `ValueError`) from both `af_config_migrate` and `insert_version`, always on, nothing
+  written. Two rows of one position (same step, a node that selects both, overlapping
+  scope filters) sharing a priority with different routes, unless their conditions are
+  provably exclusive (one fact from one source that no value can give both: two `eq`
+  values, disjoint `in` lists, a predicate and its `not`, null and not null, disjoint
+  ranges; when unsure, a tie), measured by the rows that race: the policy limit
+  `routing_priority_ties`, refused at publish by a caller's `PolicyLimitGate`, or by
+  `insert_version`'s comparison with the parent for an enforced key, a tie the
+  baseline holds tolerated, a new one or one with more routes refused. At boot,
+  `Loader.validate_boot()` logs `agent_framework.loader.routing_cases_failed` (error)
+  and `routing_priority_ties` (warning) and goes on; `strict_routing_checks=True` makes
+  them a boot failure. Projection never runs these checks.
+- **Rollout.** An engine older than this release rejects every new field and the
+  `condition` kind. Every service that resolves or loads a config key must run this
+  release before a version of that key uses them; an old engine that projects such a
+  version first marks it failed for everyone. Code reading `when.all` directly must
+  handle the other forms. Spec: `docs/agent_framework/designs/rule-language.md`.
+
 ## Email signature
 
 `simpl_core.services.email.signature` sanitizes HTML stored on `sales.user.email_signature_html` and appends it once, under the draft and before the unsubscribe footer. The column is added by simpl_api migration `20260907_user_email_signature.sql`. Apply that migration before deploying a build whose `User` model selects the column.
@@ -2318,16 +2710,33 @@ paid on first access to either name.
 
 `simpl_core.schemas.fullenrich_webhook.FullEnrichWebhookPayload` parses a FullEnrich result in either shape: v1 (`datas[].contact.most_probable_email`) and v2 (`data[].contact_info.most_probable_work_email`, an object with `email` and `status`). `first_email()` and `first_phone()` answer the same for both, so the webhook in simpl_api does not care which API the request went out on (ENG-1194; v1 is being shut down by the vendor). In v2 only the work address and `most_probable_phone` are read, and the person's profile is dropped on parsing, so it never reaches `contact_enrichment_log.result_payload`. `simpl_core.enrichment.is_persistable_enriched_email_status` keeps `CATCH_ALL`, `INVALID` and `INVALID_DOMAIN` (new in v2) out of `lead_contact`.
 
+## An address at another organisation (ENG-1409)
+
+An address enrichment finds may be the person's at another organisation than the company we know them at (a new employer, a university). `simpl_core.services.email.company_address` decides: `match_by_domain(email, CompanyOnFile)` (the company website's domain, a sister suffix, the company's name in the domain), then `CompanyAddressCheck(evidence=SqlAddressEvidence(session, customer_id=...), judge=...)`: `verdict_from_data` adds "the lead answered from it" and "a colleague at the company wrote from that domain" and answers `UNDECIDED` when only the web can tell; `verdict_from_web(judge, ...)` asks `WebCompanyGroupJudge(model_resolver=...)` (`services/email/company_group_judge`, model chain `email_domain_group` of the company-research configuration) whether the domain is the company's or its group's. `CompanyAddressVerdict.writable` is false only for `OTHER_ORGANISATION`; an unsure web check is `OTHER_ORGANISATION`. Load the address lists first (`ensure_address_lists`). Writes: `LeadContactRepository.mark_email_of_other_organisation` (`email_status='other_organisation'`) and `settle_company_check` for a row stored `company_check_pending`; `SellerContactReach.visible` skips both statuses, so nothing writes to them, while address lookups still name the lead.
+
 ## Voice profiles and prompt layers
 
 - **Prompt layers** (`services/prompt_layer_scope`): the customer, ICP and seller template tiers after the ICP's `prompt_layer_scope` and the lent-identity rule (a lent SimpL identity keeps only her `voice_guide`). Outreach's writer and the voice profile both scope through it, so they read the same layers.
-- **Settings** (`services/voice_profiles/settings`): `plan_and_write_settings(metadata)` reads a work customer's `sales.customer.metadata` into `PlanAndWriteSettings(enabled, situations, style_precedence, writer_agent)`; outreach, simpl_flow and simpl_api read the settings through it alone, so the defaults live there: `plan_and_write_drafting` is on unless it is `false`, `plan_and_write_situations` absent is `None`, every situation with a reader section (`drafting.SUPPORTED_SITUATIONS`: today `first_touch`, `response` and `nudge`, so a situation added there reaches every customer that named none), and `[]` builds profiles without drafting, `style_precedence` is `customer_voice` unless it is `house_style`, `plan_and_write_writer` names the agent that drafts in `message_writer`'s place (`writer_agent`, `None` for `message_writer`). A malformed flag reads as off and a malformed list as no situation, each with a warning.
+- **Settings** (`services/voice_profiles/settings`): `plan_and_write_settings(metadata)` reads a work customer's `sales.customer.metadata` into `PlanAndWriteSettings(enabled, situations, style_precedence, writer_agent, writer_model_chain)`; outreach, simpl_flow and simpl_api read the settings through it alone, so the defaults live there: `plan_and_write_drafting` is on unless it is `false`, `plan_and_write_situations` absent is `None`, every situation with a reader section (`drafting.SUPPORTED_SITUATIONS`: today `first_touch`, `response` and `nudge`, so a situation added there reaches every customer that named none), and `[]` builds profiles without drafting, `style_precedence` is `customer_voice` unless it is `house_style`, `plan_and_write_writer` names the agent that drafts in `message_writer`'s place (`writer_agent`, `None` for `message_writer`; simpl_core's drafting walk no longer reads it). `writer_model_chain` names the writer's model variant for the customer (`lookup.writer_model_chain`, which the writer's `model_variant_key` reads); a customer whose `plan_and_write_writer` is `message_writer_lite` and that names no chain gets `lite`, absent otherwise. A malformed flag reads as off and a malformed list as no situation, each with a warning.
 - **Source hash** (`services/voice_profiles/layers`): `scope_prompt_layers(...)` keeps the five voice fields (`company_brief`, `value_props_matrix`, `voice_guide`, `outreach_strategy`, `mission`); `voice_profile_source_hash` is the sha256 of their text. `calendar_link`, `research_topics` and the scope key are not voice, so changing them never rebuilds a profile.
-- **Extraction** (`services/voice_profiles/extractor`): the model call is the caller's. simpl_flow makes it as the agent framework's `voice_profile_extractor` row (config key `voice_profile_root`, simpl_flow `pipelines/voice_profiles/agent_policy.yaml`), which holds the prompt and the model and whose output schema mirrors `VoiceProfileDraft`; the drafts refuse fields they do not have. `ground_voice_profile` then keeps only items whose quote the layers contain (`services/quote_grounding`) and signatures and fixed texts found word for word, each `[bracketed]` slot standing for the words of one line: the extractor writes `[sender's name]` where the layers name the person who signs, since every person who sends for the customer reads the same profile and signs with their own name (ENG-1339). A text with no word outside its slots is dropped. A fixed text carries its `language` (ISO 639-1, `None` for any) and an `alternative_group`: texts sharing one are versions of the same text (translations, two closings), and a message uses one of them. Offers and cases get ids `template_offer_<n>` / `template_case_<n>`. Text that steers the pipeline instead of the message goes to `ignored_instructions`. What the prompt asks for (repeated moves as options, a fixed structure as a rule, no details of one example) is the ledger's, kept aligned with simpl_api's `voice_rules_step0_prompt.md` and simpl_writer's `step0_client_profile.md`. A new ledger version rebuilds the profiles an older one built, which keep serving until then; a grounding change here needs a new ledger version too, and a new draft field needs this package first, then the ledger's output schema.
+- **Extraction** (`services/voice_profiles/extractor`): the model call is the caller's. simpl_flow makes it as the agent framework's `voice_profile_extractor` row (config key `voice_profile_root`, simpl_flow `pipelines/voice_profiles/agent_policy.yaml`), which holds the prompt and the model and whose output schema mirrors `VoiceProfileDraft`; the drafts refuse fields they do not have. `ground_voice_profile` then keeps only items whose quote the layers contain (`services/quote_grounding`) and signatures and fixed texts found word for word in a layer's wording fields (`layers.WORDING_LAYER_FIELDS`: `voice_guide`, `outreach_strategy`), each `[bracketed]` slot standing for the words of one line: the extractor writes `[sender's name]` where the layers name the person who signs, since every person who sends for the customer reads the same profile and signs with their own name (ENG-1339). A text with no word outside its slots is dropped. A text found only in a facts field (`company_brief`, `value_props_matrix`, `mission`) is a fact the planner picks from, already read as an offer or a case: it is dropped and reported in `dropped_verbatim` like a reworded one, whatever field the model named. A fixed text carries its `language` (ISO 639-1, `None` for any), an `alternative_group` (texts sharing one are versions of the same text, translations or two closings, and a message uses one of them) and `asks_for`, what it asks the lead for as the model read it (`schemas.voice_profile.FixedTextAsk`: `call`, a call or a meeting; `reach`, who would take the call or an introduction; `other`, anything else, such as whether to send a document; `none`, nothing, a greeting, a courtesy question or a sign-off). The ledger's output schema requires `asks_for` (`FixedTextDraft.asks_for`, refused when it is none of the four); it is optional here only so a ledger version that predates it keeps building. Read it only through `voice_profiles/asks.fixed_text_asks_for(text, declared)`: a declared text is read as declared, and a text stored without the declaration (every profile built before it, until the new ledger version rebuilds them) by the code's two rules (`fixed_text_read_by_code`): one that invites to a call (`asks.invites_to_a_call`) as `call`, any other that asks something (`asks.asks_a_question`: outside its slots, `[Nome]` or `{first_name}`, and its links, a sentence ending in a question mark that does not only ask how they are or how their week went, or one that asks for an answer in words, `fammi sapere se…`, `se ti va…`, `let me know if…`; `tutto ok?` asks, and invites to no call) as `other`, the rest as `none`. Where a declaration and those rules disagree on whether a text invites to a call (`asks.fixed_text_reading_disagrees`), the profile build logs `voice_profile.fixed_text_ask_reading_disagrees`; the declaration still decides. A content rule carries `applies_to` (a `SituationScope` of writer modes and channels, empty for every one) and `kind` (`schemas.voice_profile.ContentRuleKind`: `selling`, what the message offers, claims or prices and the cases it cites; `topic`, anything else), as the model read them (`ContentRuleDraft`: `modes`, `channels`, `kind`; the ledger's output schema requires `kind`, optional here only so a ledger version that predates it keeps building). A rule stored without them applies to every mode and channel (the schema's empty scope) and is read as a `topic` through `voice_profiles/content_rules.content_rule_kind(declared)`, the one place that handles a rule built without its kind; `content_rules_for(profile, *, mode, channel, sells)` is the one reading of both (a `selling` rule only when the message may sell). Where any item applies is read by `voice_profiles/scope.applies_here(scope, *, mode, channel)`, for the checks and the writer alike. Offers and cases get ids `template_offer_<n>` / `template_case_<n>`. A grounded fixed text that asks the lead something (`asks_for` not `none`) is kept out of the modes that ask nothing (`asks.NO_ASK_MODES`: `connection_note`, `farewell`, `call_cancellation`, `scheduling_confirmation`, `handoff_linkedin_ack`, `referral_nudge`, `referral_resolved`, `post_comment`; a refusal of a text with no modes names only the modes whose message carries the customer's texts, so never `post_comment`): with no modes it is narrowed to every other mode of `asks.WRITER_MODES`, with modes it loses the no-ask ones, and with none left it is dropped. Texts set for connection notes that fit one alone but not together stay in the profile as set and get one `too_long` refusal per language, naming the texts a note does not require (`left_out`; `text` is the first) and the ones it holds before them (`beside`). A grounded fixed text longer than a connection note's 300 characters (slots counted as 20) is kept out of `connection_note` the same way (`fixed_text_length_refusal`), and dropped when it applied only there. Each is reported in `VoiceProfileExtraction.refused_fixed_texts` (`RefusedFixedText`: the text, the modes removed, whether it was dropped, its `reason`, `asks` or `too_long`, and its `explanation` in a customer's words); simpl_flow raises an `asks` refusal as the `fixed_text_asks_in_a_no_ask_mode` issue. `fixed_text_refusal(text, applies_to, *, asks_for)` gives the same refusal for a save that wants to tell the customer at once (`asks_for` `None` for an undeclared text). `voice_profiles/asks` is the one owner of both rules. Text that steers the pipeline instead of the message goes to `ignored_instructions`. What the prompt asks for (repeated moves as options, a fixed structure as a rule, no details of one example) is the ledger's, kept aligned with simpl_api's `voice_rules_step0_prompt.md` and simpl_writer's `step0_client_profile.md`. A new ledger version rebuilds the profiles an older one built, which keep serving until then; a grounding change here needs a new ledger version too, and a new draft field needs this package first, then the ledger's output schema.
 - **Storage** (`repositories/voice_profile_cache`, migration `20261027_voice_profile_cache.sql`): one row per `source_hash`. `get_profile` returns the last profile built from that text; `record_failure` counts consecutive failures and never removes a built profile; `record_built` clears the failure state. simpl_flow's `refresh_voice_profiles` writes it; outreach reads it.
-- **Drafting rules** (`services/voice_profiles/drafting`, pure): which stage drafts a message (`ladder_lookup`, `plan_and_write_lookup`, `drafting_pipeline`), the writer's payload with the voice profile (`with_voice_profile`), the CRM fact list (`drafting_facts`), the reader's situations (`message_situation`: `first_touch`, a cold first message; `response`, the lead spoke last and the brief's mode is `reply`, `follow_up` or `farewell`, `is_response`; `nudge`, a `follow_up` the seller writes after their own unanswered message, on the same exclusions as the first touch, `is_nudge`, read with `unanswered_count`, how many seller messages in a row went unanswered), thresholds, output schema (`reader_output_schema`: the reader's schema without the other situations' scores) and verdict (`settle_reading`, `best_attempt`). The outreach walk and simpl_api's ICP studio both draft by them.
-- **Message checks** (`services/outreach/message_checks`): the outreach ledger's code checks on a message, registered as agent-framework primitives on import of the package: the escalation ladder's names (`fact_consistency`, `no_repetition`, `commercial_claims_grounded`, `no_access_disclosure`, `call_page_link`, `booking_link_as_briefed`, ...) and plan-and-write's `draft_*` names (the writer's language check `draft_in_target_language_words` is the exception: `message_checks/draft_language` reads the draft with `services/written_language`, the same word count simpl-outreach's thread build reads a lead's replies with; it is not imported by the package, simpl_api imports it itself while simpl-outreach registers its own copy, because a key registered twice raises). Every process that walks the drafting stage imports it; nothing else may register these kinds. The booking-link check (`booking_link_as_briefed`, `draft_carries_the_booking_link_as_briefed`; inputs `content`, `calendar_link` and an optional `voice_profile`) reads a link without the punctuation after it, and never counts a link the customer's own fixed texts or signatures write.
-- **Drafting stage** (`services/outreach/message_drafting`): what `outreach_message_drafting` runs in both hosts: `keep_best_reading.KeepBestReadingProducer`, the stage's gate keys (`stage_keys.DRAFTING_STAGE_KEYS`: `reading_situation`, `house_style`, `decision_channel`, `account_responsibility_enabled`), the reader's payload (`reading.reader_payload`, whose `thread` is the conversation a response answers, `[]` when the caller passes none; `reading_unavailable`) and the `writing_brief` resolver. `walk.walk_message_drafting(db, entry, ...)` walks the stage from the active ledger for a message with no thread (the ICP studio): the host passes the upstream surface, the brief, the writer's payload, the listed fact ids, `ThreadlessDraftFacts` and a `run_agent` port, and gets the kept draft, the review's verdict and the reading. The walk resolves the stage's `gate_keys`, `ai_context` and `journey_log` thread-less (`threadless_resolvers`; a thread fact the stage's routing reads off the outreach walk answers as no thread does, `NO_THREAD_GATE_KEYS`: `vendor_pitch_turn` is `False`) for its own length through `agent_framework.resolvers.base.scoped_resolvers`, which shadows registered names inside a block without registering anything, so it runs beside any process's own resolvers.
+- **Fixed texts and the ask** (`services/voice_profiles/asks`): a message carries a fixed text only beside the ask it fits, in every mode. `fixed_texts_for_the_ask(profile, ask)` returns the profile with only those fixed texts (`fixed_text_fits_the_ask(asks_for, objective)`): one that asks for a call, or for something `other`, only when the brief's `ask.objective` is `call`; one that asks for `reach` only when it is `reach`; one that asks nothing always; each still within its own modes, channels and language. `ask` is the brief's `ask` (`writing_brief.ask`); a brief with none keeps every text. The writer's input (`with_voice_profile`) and the drafting stage's checks read the profile through it, the checks as the `voice_profile` gate key (`stage_keys.message_voice_profile`, served by both hosts' `gate_keys` resolvers): a policy row that reads the customer's fixed texts on the drafting stage binds `{resolver: gate_keys, path: voice_profile}`, not `verdicts: voice_profile_lookup.voice_profile`, or it requires a text the writer was not given. `message_checks/draft_checks.fixed_text_asking_for_a_call(profile, *, mode, channel, language)` is the versions of the first required fixed text declared to ask for a call, the text a host stamps as the ask's `fixed_text` when `fixed_text_makes_the_ask(objective, purpose)` lets such a text make the ask; it replaces picking the first text `asks_a_question` reads as asking.
+- **Drafting rules** (`services/voice_profiles/drafting`, pure): which stage drafts a message (`ladder_lookup`, `plan_and_write_lookup`, `drafting_pipeline`), the whole-context writer payload with the voice profile (`with_voice_profile`: the profile in place of the raw layers, with only the fixed texts the payload brief's `writing_brief.ask` lets in; the input hosts gave the writer before `message_drafting/writing.writer_payload`, below, which replaces it), the CRM fact list (`drafting_facts`), the writer's situations (`SITUATIONS`, `(first_touch, response, nudge)`: the situations the writer's sections are written for and the messages that wait for a voice profile being built; `SUPPORTED_SITUATIONS`, the reader's, stays for `plan_and_write_lookup` and `drafting_pipeline`; `message_situation` answers the first of `SITUATIONS` a message is in, `None` for any other message, a comment on a post included: `first_touch`, a cold first message; `response`, the lead spoke last and the brief's mode is `reply`, `follow_up` or `farewell`, `is_response`; `nudge`, a `follow_up` the seller writes after their own unanswered message, on the same exclusions as the first touch, `is_nudge`, read with `unanswered_count`, how many seller messages in a row went unanswered), thresholds, output schema (`reader_output_schema`: the reader's schema without the other situations' scores) and verdict (`settle_reading`, `best_attempt`). The outreach walk and simpl_api's ICP studio both draft by them.
+- **Message checks** (`services/outreach/message_checks`): the outreach ledger's code checks on a message, registered as agent-framework primitives on import of the package: the escalation ladder's names (`fact_consistency`, `no_repetition`, `commercial_claims_grounded`, `no_access_disclosure`, `call_page_link`, `booking_link_as_briefed`, ...) and plan-and-write's `draft_*` names (the writer's language check `draft_in_target_language_words` is the exception: `message_checks/draft_language` reads the draft with `services/written_language`, the same word count simpl-outreach's thread build reads a lead's replies with; it is not imported by the package, simpl_api imports it itself while simpl-outreach registers its own copy, because a key registered twice raises). Every process that walks the drafting stage imports it; nothing else may register these kinds. The booking-link check (`booking_link_as_briefed`, `draft_carries_the_booking_link_as_briefed`; inputs `content`, `calendar_link` and an optional `voice_profile`) reads a link without the punctuation after it, and never counts a link the customer's own fixed texts or signatures write. A check runs only where a policy row names it, and a check's numbers are the row's `config`: the repetition check (`no_repetition`, `draft_does_not_repeat_earlier_messages`) has no default for `shingle_k`, `tau_long`, `tau_short` or `short_body_chars` and fails on a row without one. Among them:
+  - `draft_commercial_terms_are_licensed` (`message_checks/commercial_claims`, also registered as the ladder's `commercial_claims_grounded`; binds `content`, `subject`, `ai_context.company_brief`, `ai_context.value_props_matrix`, `gate_keys.account_responsibility_enabled`): every price, percentage, free or paid offer, trial duration or discount the draft states must appear verbatim (case and whitespace aside) in one of the brief's commercial terms, except a free-offer word, which any word of its family licenses as a whole word in a term (gratis, gratuito, gratuita, gratuiti, gratuite, free, senza costi, no cost; "a pagamento" only by itself), `commercial_terms(company_brief, value_props_matrix)`: the sentences of the two fields that state such a term (a duration with or without a trial beside it), line by line, a mapping's values as `key: value`, each once, as authority entries `{id: brief_term_<n>, kind: commercial_term, statement, scope: brief, active: true}`. Those entries are the `commercial_term` rows of the writer's authority catalog (`writing.authority_catalog`), so the writer is shown every term the check licenses, a voice profile built or not; a word only inside another word of the brief (`free` in `freelance`) licenses nothing. A walk with account responsibility on passes it to the responsibility review.
+  - `draft_within_length_budget` (`message_checks/length_budget`; binds `content`, `writing_brief.length_budget`, the voice profile, `mode`, `decision_channel`, `target_language`): fails a draft longer than the budget's `max` in its `unit` (`measure`: words split on whitespace, sentences by their closing marks, characters as written; in words and sentences the closing block is left out: first the customer's own closings where the draft ends with them, line by line with their slots filled (`closing_texts(profile, *, mode, channel, language)`: the profile's `signatures` that apply to the mode and channel, and the required fixed texts that sign a message off, `is_sign_off_text`: a first line that is a sign-off and signature lines of any length after it), with a sign-off block just before them; with none there, the lines after the body that sign off with a sign-off phrase (`A presto!`, `Grazie,`, `Best regards,`) and up to four short signature lines after them, or a lone short last line such as a name; `measure(text, unit, closings=...)` takes the closings, and a closing line that is only slots matches a short signature line, never a sentence of the body). It passes a null budget, a budget with `fixed_text_exceeds`, and one with `customer_length_wins` when the profile's `voice.length` is set; the minimum is not checked. Before any of that, a draft over its channel's hard limit fails whatever the budget says (`voice_profiles/channel_limits.character_limit(mode=, channel=)`: 300 characters for mode `connection_note` or channel `linkedin_connect`); a fixed text longer than that limit, its slots counted as 20 characters, is not required there (`required_fixed_text_groups` leaves it out), and the groups required there are taken in the profile's order only while their shortest versions, with a character between two, fit the limit together (`channel_limits.groups_held_together(groups, mode=, channel=)` returns the groups held and those left out; a text that fits only with slots of 20 characters can still take a note over the limit). `LengthUnit`, `measure` and `fixed_text_length(versions, unit)` (the length a required fixed text takes: its shortest version, slots counted as filled, its closing lines left out, a version that signs a message off counting nothing) are the one owner of how a message's length is counted.
+  - `draft_does_not_repeat_shared_contacts` (`message_checks/claims`; binds `content`, `writing_brief.confirm_contact`, `gate_keys.contact_extraction_emails`, `gate_keys.contact_extraction_phones`): fails a draft that writes back an email address or a phone number the lead's last message shared, other than the value `confirm_contact` names, which `draft_handles_shared_contacts` requires. Emails match case-insensitively; a phone matches on its last eight digits with any separators between them, so a country prefix written on one side only does not hide it. `draft_handles_shared_contacts` reads a phone in the draft the same way, so the two checks agree on whether a draft writes a number.
+  - `draft_is_written_to_the_lead` (`message_checks/draft_checks`; binds `content`): fails a draft that speaks to the seller or the system instead of the lead, or leaves a placeholder unfilled (`placeholders_in`). A row that binds the text alone reads only a bracket that says what to insert (`[inserire …]`, `[insert …]`, `[todo]`, `[placeholder]`) and a doubled brace (`{{…}}`). A row that binds the voice profile, or `thread_messages` and `listed_facts` together, reads every slot (`voice_profiles/slots.SLOT`: `[x]`, `{x}` or `{{x}}`, the one slot grammar the fixed-text match and `asks_a_question` read too) whose words hold a letter, no link or address, and that is no link's text (`[Nome]`, `[link call]`, `[PDF]`, `{allegato}`, `{{first_name}}`), and those inputs narrow it: with the voice profile, `mode`, `decision_channel` and `target_language` (as `draft_follows_fixed_text` binds them) a slot a required fixed text keeps as written passes and waits for the seller, unless the row also binds `slot_values` and it holds the value the slot names: then the writer was to fill it and the draft fails. `slot_values` maps the kinds of `voice_profiles/slots.SLOT_KINDS` (`lead_first_name`, `lead_last_name`, `lead_company`, `lead_role`, `seller_name`, `seller_company`, `booking_link`) to a string or null; `slots.slot_kind(slot)` reads which kind a slot names from a small Italian and English table, case and accents aside (`[Nome]`, `{{first_name}}`, `[link]`), and a slot it does not know (`[PDF]`, `[link alla presentazione]`) waits for the seller like one whose value is null; with `thread_and_channels_build.thread_messages` and `listed_facts` (each a text or `{excerpt, title}`) a bracket they hold word for word passes (a `[sic]` the lead typed, a bracketed title in a fact; a `[sic]` the draft adds to a quote fails). `fixed_text_slots_left_open(content, profile, *, mode, channel, language, slot_values=None)` returns the slots a draft keeps open inside its required fixed texts, for the seller's task, leaving out those whose value `slot_values` holds. `draft_follows_fixed_text`'s failure for a text with slots tells the writer that a slot whose value it was not given stays as written, so dropping it is never the way out. `draft_has_no_banned_phrases` leaves the customer's words of each fixed text out, never the writer's filling of a slot that opens or ends it.
+  - `answer_ask` (`message_checks/call_ask`; binds `ask_made` and `writing_brief.ask`): the draft's `ask_made` is the brief's `call` or `reach` objective. A fixed text that invites to a call (`voice_profiles/asks.invites_to_a_call(fixed_text)`: a sentence that asks, as `asks_a_question` reads it, and names a call or a meeting, in Italian or English; `tutto ok?` or `Hai visto la demo?` asks and invites to nothing) stands in for the ask only of a `call` with purpose `sales` or `discovery` (`voice_profiles/asks.fixed_text_makes_the_ask(objective, purpose)`, which the host's ask resolver reads too; the text is the one `fixed_text_asking_for_a_call` names): a brief whose ask carries a `fixed_text` for any other ask fails, since the host credits that ask from the text alone. A row whose config sets `none_fails_an_ask: true` (it binds `writing_brief.offer_times` too) also fails a draft that asks for a call or for who would take one where the brief asks for nothing and offers no times (design §3.6); times offered with no ask are proposed, which `reply_times` judges, and a cold first message's close (`no_ask_reason` `first_touch`, a question or a light invitation to talk) is not judged (ENG-1273). Without the config a `none` ask passes, as ledger versions before the typed brief expect.
+  - `draft_plan_links_the_fact_to_an_offer` (`message_checks/draft_checks`; binds `message_plan` and `writing_brief.may_use`): a `cold_outreach` plan's `link` is `{fact_id, offer_id, why}`, with a fact, a non-blank reason, and an offer of `may_use.offer_ids` (null when it lets none in; not judged against a brief with no `may_use`). `draft_plan_uses_listed_ids` reads `link.fact_id` and `link.offer_id` beside `fact` and `offer`.
+  - `draft_fits_a_post_comment` (`message_checks/post_comment`; binds `content` and `mode`): a draft in mode `post_comment` is 15 to 60 words, every word counted as posted, with no link, web or mail address, @mention or hashtag (`links_or_handles`); `post_comment_problems(content)` gives each rewrite instruction. A draft in any other mode passes. A comment carries none of the customer's fixed texts and signatures: `voice_profiles/channel_limits.carries_customer_texts(mode=, channel=)` is false for mode or channel `post_comment`, and `applicable_fixed_texts`, `applicable_signatures` and `required_fixed_text_groups` return none there, so the writer's input, `draft_follows_fixed_text`, the length check's closings and the length table read the same rule.
+  - `reply_times` (`message_checks/call_ask`): besides every listed time being in the text and as many listed as the brief offers, it fails a listed time that is not one of `writing_brief.offer_times`. A listed time is read for its day of the month, weekday, hour and minute (`stated_moment`, in Italian, English, French, German, Spanish and Portuguese; a dotted pair right after a weekday or `il` is a date when its second number can be a month, `il 4.12`, `venerdì 10.10`, and an hour otherwise, `venerdì 10.30`; after `alle`, `ore`, `h` and the like the minutes may follow a comma, `alle 10,30`, and after `alle`, `ore`, `dalle`, `às`, `a las` two digits from 00 to 59 joined by `e` or `y` are the minutes, `alle 10 e 30`, `a las 10 y 30`; an hour written without minutes is on the hour, and one with a part of an hour in words, `e mezza`, states no minute); it matches an offered time when every part it states agrees with it in the offered zone, its minute included (`StatedMoment.agrees_to_the_minute`; `agrees_with` leaves the minute out). A time in the optional `lead_proposed_times` input (ISO instants or `{start, timezone}`) is an acceptance, not an extra, and a draft that takes one need not list the offered times; a day the lead agreed with no hour is a `{day: "YYYY-MM-DD"}` entry with no `start`, and takes a listed time that names that day (its date or its weekday) and no hour, without standing in for the offered hours. With the optional `seller_draft_text` input (the seller's own unsent draft, its quoted lines left out), a listed time written word for word in it, whitespace and case aside, is the seller's and not an extra, however it is written and whatever the seller's time zone. A listed time that states no day and no hour is not judged. A row that binds `lead_proposed_times` judges a brief with no `offer_times` too: it fails any listed time that is not the lead's, and passes a draft that lists none. Its feedback names the offered times by their `label`, by their instant when they carry none; a row that also binds `writing_brief.ask` tells a draft whose brief asks for no call or reach to name no day and no hour, where it would otherwise tell it to ask which day suits the lead.
+- **Drafting stage** (`services/outreach/message_drafting`): what `outreach_message_drafting` runs in both hosts: `keep_best_reading.KeepBestReadingProducer`, the stage's gate keys (`stage_keys.DRAFTING_STAGE_KEYS`: `reading_situation`, `house_style`, `decision_channel`, `account_responsibility_enabled`, `voice_profile`), the reader's payload (`reading.reader_payload`, whose `thread` is the conversation a response answers, `[]` when the caller passes none, and which carries the `brief`'s `ask`, `offer_times` and `confirm_contact`, so a close that makes the ask is never read as a pitch to drop; `reading_unavailable`) and the `writing_brief` resolver. `walk.walk_message_drafting(db, entry, *, surface, writer_input, run_agent, correlation_id, record=True)` walks the stage from the active ledger for a message with no thread (the ICP studio): the host passes the upstream surface (whose `voice_profile_lookup` holds the profile `writer_input` carries), a `writing.WriterInput` and a `run_agent` port, and gets the kept draft, the review's verdict and the reading. The writer is given `writer_payload(writer_input)` plus the rewrite loop's `fix_feedback` and `reader_changes`; the checks read the same input: `ThreadlessDraftFacts` is built from its people and brief prose, the writer's authority catalog is put on the thread build (`thread_and_channels_build.authority_catalog`, which `draft_plan_uses_listed_ids` binds), and the writer's draft is stamped with the facts it was shown (`listed_fact_ids`, and `listed_facts` as `{excerpt, title}` for `draft_is_written_to_the_lead`). `draft_message` always runs `message_writer` (there is no `writer_agent_id` any more): a customer's cheaper or stronger model is one of its `model_variants`, selected by its `model_variant_key` on the surface the host passes (the ledger's key reads `voice_profile_lookup.writer_model_chain`), and the engine caps the rewrites at that variant's `max_iterations`. `run_agent` is a `walk.AgentRunner`: `async def run_agent(agent_id: str, payload: dict[str, Any], *, model_variant: str | None, last_iteration: bool) -> dict[str, Any] | None` (`None`: the agent gave no answer). `model_variant` is the variant the walk selected for that agent (`None`: its own settings) and `last_iteration` says the call is the last rewrite its fix cap allows (the `escalate_on_last_iteration` variant); the host passes both on to `execute_agent` / `execute_agent_stream` and never picks a definition itself. A message whose situation has no reader section (`reading_situation` `None`: every mode outside a cold first touch, a response and a nudge, the escalation ladder's modes included) is drafted, checked and ends unread; nothing in the stage requires a situation of `SUPPORTED_SITUATIONS`, only `drafting_pipeline`'s routing reads them. **Reader holdout:** a host that sets `domain_inputs["reader_holdout_share"]` (`drafting.READER_HOLDOUT_SHARE_INPUT`, a share from `0` to `1` read with `drafting.reader_holdout_share`, which reads anything unreadable as `0`) has that share of conversations skip the reader: `reading_situation_key` returns `None` for a conversation `drafting.in_reader_holdout(ulc_id, share)` places in the holdout (a hash of the conversation id, so one conversation stays in one arm and the arm can be recomputed when outcomes are measured) and logs `message_drafting.reader_holdout` with the situation it skipped. A draft with no conversation (the ICP studio's) is never held out; `0` or absent holds nothing out. It is a host setting, not a ledger version, so it turns off without rolling back the ledger. The brief the stage's checks read is `stage_keys.drafting_brief(brief)`: `must_acknowledge`, `ask`, `length_budget`, `confirm_contact`, `may_use` and `calendar_link` null, `share_call` false and `offer_times` empty unless the brief says otherwise. The walk resolves the stage's `gate_keys`, `ai_context` and `journey_log` thread-less (`threadless_resolvers`; a thread fact the stage's routing reads off the outreach walk answers as no thread does, `NO_THREAD_GATE_KEYS`: `vendor_pitch_turn` is `False`; `gate_keys.contact_extraction_emails`, `contact_extraction_phones` and `lead_proposed_times` are empty there, since no lead message is answered, and `seller_draft_text` and `slot_values` are null, since no seller draft is on a thread and no slot value is stated) for its own length through `agent_framework.resolvers.base.scoped_resolvers`, which shadows registered names inside a block without registering anything, so it runs beside any process's own resolvers.
+- **The writer's input** (`services/outreach/message_drafting/writing`, pure, deterministic: the same input gives the same payload on every run): `writer_payload(writer_input: WriterInput) -> dict` is the one builder of what `message_writer` reads, beside `reader_payload`; every caller of the writer goes through it. `WriterInput` (frozen): `brief` (the writing brief), `channel` (the decision's), `language` (the thread build's `target_language`, which the fixed-text checks read), `people` (`MessagePeople(lead, company, sender)`, the names the greeting check reads), `thread` (`ThreadMessage(sender: lead|seller, sent_at to the minute, body, channel)`, oldest first; `writer_thread(builder)` reads it off the thread build, the seller's and colleagues' messages as `seller`, system rows left out), `channel_has_history` (`channel_has_history(builder, channel)`), `conversation` (`ConversationFacts.from_builder(builder)`: `lead_spoke_last`, `current_turn_kind`, `unanswered_count`, `channel_switch_at` (`standard_work.UNANSWERED_MESSAGES_DONE`, the count from which another channel is worth more: a host's conditions compare `unanswered_count` against it with `gte_key` rather than write the number), `lead_came_interested`, and `call_context`, `open_call`, `lost_context`, `inbound_context`, `inbound_playbook`, `seller_absence`, `seller_draft`, `vendor_pitch` as the thread build gives them; never the strategy directive), `voice_profile` (the lookup's, `None` when none is built), `style_precedence`, `voice_guides` (`ScopedPromptLayers`, read only without a profile), `facts` (the fact list with ids: research and signals, then `drafting_facts`), `seller_authority` (the seller's approved entries) and `company_brief` / `value_props_matrix` (exactly as `ai_context` resolves them for the commercial-terms check). `THREAD_BUILD_FIELDS` lists the thread-build paths these read, what a host's `writer_view` projection holds. The payload's keys, always all present and in this order, are `WRITER_PAYLOAD_FIELDS` (each with why the writer needs it): `writing_brief` (`stage_keys.drafting_brief` of the brief), `channel`, `channel_facts` (`{has_history, lead_replied}`), `people` (`{lead, company, sender}`), `thread`, `conversation`, `house_style`, `style_precedence`, `voice` (`{properties: {name: text}, style_rules: [text]}`, no quotes or sources; `None` without a profile), `content_rules` (`content_rules_for`), `fixed_texts` (`draft_checks.required_fixed_text_groups` of the profile through `fixed_texts_for_the_ask`: one list of versions per required text, for the mode, channel, language and ask, exactly what `draft_follows_fixed_text` requires), `signatures` (`applicable_signatures`), `voice_guides` (the scoped layers by name, only without a profile, else `None`), `facts` (each without its `None` fields) and `authority_catalog` (`{id, kind, statement}`, and `quote` on a profile offer or case: the template text it was read from, in the customer's own words). Never in it: the whole context, the decision, the understanding verdicts, the raw layers beside a profile, the profile's `ignored_instructions`, the voice's quotes or sources. **`may_use`**: a brief carrying `may_use` (`{offer_ids, case_ids, fact_ids}`) is shown only the offers (`kind: offer`) in `offer_ids` and the cases (`kind: proof`) in `case_ids`, the brief's commercial terms only when `offer_ids` is not empty, the seller's other entries always; every fact when the writer's plan picks it (a cold first touch, `is_cold_first_touch`, or a `connection_note`), else only `fact_ids` and `angle.evidence_id`; a `selling` content rule only when it may use an offer or a case. A brief without `may_use` (every brief before the typed brief is live) is shown what the writer read before: every offer, case, term, fact and rule; an empty `may_use` lets nothing in. `authority_catalog(*, seller_entries, voice_profile, company_brief, value_props_matrix) -> list[dict]` is the one authority catalog (the seller's active entries, the profile's offers and cases, `profile_authority_entries`, then `commercial_terms`): a host's thread build, its plan-ids check and reply confidence read the same one the writer is shown a slice of (`writer_authority_catalog(catalog, may_use)`). Sizes on the recorded-like fixtures (`tests/test_outreach_writer_payload.py`): a reply with `may_use` about 5k characters, the same reply without `may_use` about 12.6k (every one of 10 offers, 20 cases and 12 facts), a cold first touch about 7k, a cancellation about 4.3k; the whole profile alone is about 19k. `WriterInput.now` (default `None`) is the walk's clock (the thread build's `current_datetime`, pinned on a replay), the payload's `now`, what relative days are counted from. `WriterInput.seller_hint` (default `None`) carries what the seller asked of this message in their own words (a regenerate with a hint, a studio direction) to the payload's `seller_hint`: the writer follows it for the wording, within the brief. The checks read the writer's brief except one rule, `length_budget.brief_for_the_checks(brief, *, has_voice_profile)`: a budget the customer's voice may set (`customer_length_wins`) is null for the checks while no profile is built; the ICP studio's walk applies it, as outreach's walk does through `brief_with_length_budget(for_checks=True)`.
+- **The ask and the length of a message** (`services/outreach/call_ask`, `services/outreach/length_budget`, pure; moved from simpl-outreach so the outreach walk and simpl_api's ICP studio stamp the same brief). `resolve_call_ask(*, state, stop_intent, directive, exchange_allowed, lead_said_yes, meeting_booked, vendor_pitch_reply) -> CallAsk` is the one owner of whether a message asks (rule table in the module docstring): `state` is the classifier's reading of the lead's turn, `None` for an outbound turn (a first touch, a nudge, a studio message), which asks the directive's objective and purpose, else a `call` about the offering (`sales`); a stop intent, a vendor's pitch, a refusal, "we already use X", a meeting that stands, a scheduling request and the answering-first states ask nothing, each with its `NoAskReason`. `CallAsk(objective, purpose, no_ask_reason, fixed_text)` with `as_brief()` / `from_brief()` is the brief's `writing_brief.ask`; `NoAskReason` includes `intent_asks_nothing`, the reason `message_intents.ask_after_intent` writes, so a removed ask reads back. On the decision: `replies_to_a_followed_referral(decision)` (a `referral_reply` on a close, or beside a `target_change` that names the colleague by address, profile or name alone: `colleague_referred`), `defers_the_conversation(decision)` (a Monitoring park, `requested_send_at`, or `follow_up_plan.kind` `deferred`: `deferred`), `ask_for_recipient(ask, *, team_inbox)` (a shared inbox naming no one is asked `reach`), `ask_for_message(ask, *, mode, channel, language, voice_profile)` (a mode of `asks.NO_ASK_MODES` asks nothing; a sales or discovery call ask carries the profile's required call invitation as `fixed_text`, settled again from the profile it is given, so a stored ask never keeps a text the profile no longer holds), `ask_for_first_touch(ask, *, brief, builder)` (a cold first message, `drafting.is_cold_first_touch` on the brief and the thread build, asks for nothing, `FIRST_TOUCH_ASK` with reason `first_touch`: the house style ends it on a light invitation to talk and the call is asked once the person answers, ENG-1273; whatever the turn read, except a call the customer's fixed text makes; the host drops the times) and `ask_made_in(content, ask, *, declared)`. `length_budget.BUDGET_TABLE` holds every length (`LengthBudget(unit, maximum, minimum, customer_length_wins, fixed_text_exceeds)`, first matching `BudgetRow` of a `MessageSituation`): the invitation note's 300 characters, a comment under a post (mode `post_comment`, `channel_limits.POST_COMMENT_MIN_WORDS` to `POST_COMMENT_MAX_WORDS` words, 15 to 60, which no customer length replaces), the gold style's 60 to 100 words, and each channel's ceiling (LinkedIn 130 words, email 150), which the customer's voice replaces; no row reads the situation (a reply, a follow-up after silence, a confirmation), ENG-1392; `length_budget_for(situation, *, voice_profile, ask, language)` flags a budget the required fixed texts fill; `brief_with_length_budget(brief, *, channel, builder, lookup, writes_house_style, for_checks=False)` stamps `writing_brief.length_budget` (replacing any stored one): the writer's, or with `for_checks` the one `draft_within_length_budget` holds, null where the voice may set the length and the lookup has no profile. Hosts stamp the turn's ask and times, then the message's ask (`ask_for_message`, then `ask_for_first_touch`), then the length, in that order: the ask decides which fixed texts take up the budget. Where an agent sets the ask (`models/strategy/message_ask.MessageAsk`: `objective`, `purpose` with a call, `times` with a call, `reason` with nothing, one of `AGENT_NO_ASK_REASONS`; the company planner's `PlanStep.ask`), the agent's ask is held to one set of floors, `floor_for(*, state, stop_intent, vendor_pitch_reply, meeting_booked, exchange_allowed, answering, cold_first_touch) -> AskFloor` (`no_ask`: an opt-out, a vendor's pitch, a refusal, a booked call or its logistics, a sender that is not a prospect, an auto-reply or a meeting that stands, then a cold first touch (ENG-1273), ask nothing; `exchange_allowed`; `times_allowed`: times, and with them the booking link, only in a message that answers a person who wrote, with no floor emptying its ask). `ask_past_floor(ask, floor) -> str | None` says why an ask goes past it: the plan check refuses a planner's step for it (`step_ask_past_floor`, the floor as the check knows it: `plan_body_check.step_floor`, the branch's next step answers only on a connection read as an answer, its first message on a connection the identity never wrote on is a cold first touch, an exchange is checked with `ask_guard.exchange_ask_allowed_for`), and the walk returns a due step past it to the planner (receipt reason `ask_past_floor`, read at once), never rewriting a planner's ask. An agent deciding at the walk is shown the floor and held to it: `ask_floor(ask, floor) -> CallAsk` gives the floor's reason whenever the floor empties the ask, over the agent's own reason, else the agent's ask, an exchange not allowed now asked as discovery, and logs `call_ask.floor_applied` when it changes the agent's ask; `times_held(ask, held, floor)` is whether the message proposes times. A continued branch whose message or email step still to come was stored with no ask is refused (write a new branch) and is not held to its window (`LiveBranch.waiting`); its other asks are left to the walk, since its current step may already have gone out. `AskObjective` and `NoAskReason` are defined in `models/strategy/message_ask` (ENG-1392).
+- **Message intents** (`services/outreach/message_intents`): what a message is for, one row each of the outreach policy's `message_intent` catalog (a `catalog_entry`, see Catalogs above), registered as `MessageIntent` on import of the module, which a process that publishes or reads the catalog imports. A row's entry `id` is its name, one of the closed `IntentName` list (`other` included: legal for any state and mode, it names no writer mode, and a brief that picks it is a missing intent; `comment_on_post` is a public comment under the person's own post, whose row names the writer mode `post_comment`); its `spec` holds `states` (the classifier's states it is legal for, `outbound` for a walk that answers no turn of the lead, or `any`), `modes` (writer modes of `asks.WRITER_MODES`, or `any`), `ask_effect` (`keep` | `remove`), `may_sell` (`no`, nothing from `may_use`; `allowed_offers`, offers but no case; `allowed_offers_and_cases`; `yes`; quote `"no"` and `"yes"` in YAML, which reads them as booleans), `writer_mode` (one of its modes; none for `other`) and `writer_section` (`v<n>/outreach/intent-<name>`). Refused at publish: a name outside the list, a spec that repeats `name`, a section or writer mode that disagrees, `other` restricted. `load_intent_catalog(loader) -> IntentCatalog` reads the pinned version's rows (`IntentCatalog.of(rows)` refuses a catalog without `other`). Pure: `legal_intents(catalog, *, state, mode=None) -> tuple[IntentName, ...]` (the rows legal for the state and, when given, the mode; always ends with `other`); `ask_after_intent(catalog, *, intent, ask) -> dict | None` (code's ask, `resolve_call_ask`'s as the brief carries it, kept, or for a `remove` intent an ask for nothing with `no_ask_reason` `intent_asks_nothing`; an ask for nothing keeps its own reason and no intent adds an ask; the host drops the times with a removed ask); `writer_mode_for(catalog, *, intent, decided_mode) -> str` (the intent's writer mode, the decision's for `other`); `brief_intent_fits(catalog, *, intent, state, mode, may_use) -> IntentFit` (`fits`, `problems` of `IntentProblem`: `no_intent`, `unknown_intent`, `not_in_catalog`, `state_not_legal`, `mode_not_legal`, `sells_where_it_may_not`, `cases_where_it_may_not`; `missing_intent`; `reasoning`). `log_intent_fit(fit, **labels)` logs `message_intent.missing` and `message_intent.does_not_fit` (info), what the share of `other` and of legal picks is measured from while the intent is advisory. Every row also states its `purpose` (one line, required): `intent_choices(catalog, *, state)` gives the legal intents as `[{intent, purpose}]` for the orchestrator's input, so what each intent means lives in the ledger rows, not in prompt text (the decide prompts are over their size limits). The brief's `angle` is typed: `MessageAngle(purpose, evidence_id=None)`, read with `angle_from_brief(value) -> MessageAngle | None` (no mapping or no purpose: `None`, never raised on); `writer_payload` lets the `evidence_id` fact in beside `may_use`. The strategy layer's typed angle (#536) replaces the model in the same two fields.
+- **Writing monitor** (`services/outreach/writing_monitor`): the writing system's daily health report, read-only. `await build_writing_report(db, ReportWindow(start, end), *, reader_holdout_share=0.0, time_critical_ceiling=0.05) -> WritingReport` reads every drafting stage (`message_drafting_stage`, `write_verify_stage`) whose node run opened in the window and attributes every other fact by id, never by time: the stage's node runs by `parent_node_run_id`, the walk's briefs, voice profile lookup and classifier by `pipeline_run_id`, the journey rows by `payload.action_agent_prompts.pipeline_run_id` and the seller's events by `action_id` (`repositories/outreach/drafting_stage_reads.DraftingStageReads`). `load_drafting_stages(db, window)` returns the `DraftingStage` records; `measure_writing_report(stages, window, ...)` measures them, pure. The report holds `failed_reviews` (final failed reviews by disposition, and those sent or queued with no person's approval or `user.action.*` event: must be 0), `held` (failed final reviews by writer mode, scheduling/confirmation/cancellation against the ceiling), `writer_calls` (per stage, by agent and variant; the escalated share), `notes` (notes that refuse code's call ask, or propose one where it asks nothing: `notes_refuse_a_call`, `notes_propose_a_call`), `holdout` (both arms of the reader holdout, recomputed with `in_reader_holdout` at the share the caller passes: the database does not record it) and `intents` (`present` false until a brief names an intent; then `brief_intent_fits` against the walk's pinned catalog). `breaches()` lists each `Breach(rule, text)`: `BreachRule.FAILED_REVIEW_SENT` (the zero rule), `TIME_CRITICAL_CEILING` and `HOLDOUT_SHARE` (a share that does not match the walk's); `ReportWindow.of_day(day)` is one UTC day; `summary()` gives one line per measure under 200 characters; `as_markdown()` the whole report with the walks. A writer call's model variant is the one its row records (`agent_runs.model_variant`); on a row written before that column it is read from the walk's pinned `message_writer` definition (`node_runs.config_version_id`, read through a manifest-scoped `Loader`, never resolved), the walk's `model_variant_key` value and the call's `iteration_index`: the call whose index reaches the selected variant's cap is the escalated one.
 - **Language names** (`services/language_names`): `normalize_language` / `normalize_language_list` read a language value as its plain English name (`"el"`, `"Modern Greek (1453-)"`, `"ελληνικά"` are `"Greek"`), `None` when unreadable or one letter. The outreach walk, the draft checks and the ICP studio share it.
 - **A user's language** (`services/user_language`, ENG-1261): what SimpL writes to one of its users is in `user_language(ui_language, otherwise=...)`: the language they chose in the app (`sales.user.ui_language`, 'en' | 'it'), else the caller's behaviour of today (`language_of(spoken_languages)` for emails, 'en' for screens). `agent_language(reply_language, ui_language=, spoken_languages=)` is the agent's: the reply language set in Settings → Agent, else that rule; `template_language` reads it as 'it' or 'en' for fixed text. Never for text to leads.
 - **Layer reads** (`services/voice_profiles/layer_reads`): `VoiceLayerReads(session)` reads the layers a connection's walk reads: `connection_keys(ulc_id)` (customer through `sales.connection_customer`, ICP, seller, lent) and the active customer, ICP and seller rows by key (`SavedLayer`: the voice fields, the ICP's `prompt_layer_scope`, and `saved_at`, the row's `updated_at`), the most recently saved when there are several. simpl_flow's `refresh_voice_profiles` and `rebuild_pending` both read through it, so the profile built and the profile checked hash the same text; `LayerKeys` is the combination flow's refresh groups connections by.
@@ -2374,7 +2783,7 @@ Outlook gives a sent draft a new message id once it lands in Sent Items, so the 
 
 A `sales_outreach.journey_log` row is its `(action_type, channel)` pair, and the pair must be in `EXECUTION_KINDS` (`repositories/outreach/journey_dispatch_rules.py`, exported from `simpl_core.repositories.outreach`): `send_message` on `email`, `linkedin_message` or `call`; `linkedin_connect` on `linkedin_connect`; `invite_call` on `calendar`. `classify(payload)` returns `executable`, `non_executable` (a verb in `NON_EXECUTABLE_ACTION_TYPES`, whatever channel it carries) or `invalid`; `execution_kind(payload)` returns the pair or `None`. Write an invitation as `action_type = "linkedin_connect"`, never as `send_message` on the connect channel: approval (`set_pending_with_version`) and the database trigger refuse the row with `invalid_transition: ...` (409 in simpl_api), as they refuse an unknown verb, a missing verb and an email send without `recipient_email`. Mirror the sets (`EXTENSION_KINDS`, `EMAIL_KINDS`, `CALENDAR_KINDS`, `SELLER_EXECUTED_KINDS`, `CONTENT_DELIVERY_VERBS`, `STANDALONE_EXTENSION_TASKS`) with a parity test against this package rather than by hand; every one of them is declared here, the four executor sets partition `EXECUTION_KINDS`, and `(invite_call, calendar)` is a calendar kind run by simpl_api on approval, not a seller-executed one. Its approval is its execution: `invite_call` and `send_calendar_invite_manually` (`APPROVAL_EXECUTED_ACTION_TYPES`) never enter `PENDING`, because nothing claims them there; `set_pending_with_version` refuses them through `assert_queueable` (`invalid_transition: ...`, 409) and the trigger `trg_journey_log_never_queue_approval_executed` refuses raw-SQL writers. Book an invite with simpl_api's `execute-invite-call`.
 
-`JourneyLogRepository.claim_pending_email_actions*` claims only due `PENDING` rows with `channel = 'email'`, an `action_type` in `EXECUTABLE_EMAIL_ACTION_TYPES` (`send_message`, derived from the email kinds) **and** a non-empty `recipient_email`. The outreach agent writes its `schedule_followup` wake-ups and other bookkeeping rows on the lead's channel with no message; they are timeline records, not sends, and the claim leaves them `PENDING`. The per-user claim (`claim_pending_email_actions_for_user*`, the one simpl_flow's email sender uses) also takes nothing while the seller is on vacation, while their customer is in the shortlist stage of the onboarding (`sales.user_outreach_held`, simpl_api migration `20261015150100`), or outside their active hours, read through `sales.resolve_active_hours` (unset or invalid = 07:00-19:00 UTC); a due send waits `PENDING` until the window opens. `claim_pending_email_actions_for_user_with_limits` caps only outreach sends (`first_touch`, `follow_up`, any other or missing `message_type`) by the user's remaining daily email quota. A send to a lead who engaged, `QUOTA_EXEMPT_MESSAGE_TYPES` in `journey_dispatch_rules` -- a reply (`payload.message_type = 'response'`, `REPLY_MESSAGE_TYPE`) or a follow-on (`'follow_on'`, `FOLLOW_ON_MESSAGE_TYPE`: written after a call the lead took, while the lead has not written since) -- is claimed first, whatever the quota says and unpaced (`claim_pending_email_actions_for_user(quota_exempt=True)`; `False` claims outreach only), and `sales_outreach.mark_journey_log_completed` does not count a completed email reply or follow-on towards `user_action_usage` (migrations `20261012_reply_sends_outside_email_quota.sql`, then `20261014_follow_on_outside_email_quota.sql`; since `20261130c_linkedin_replies_outside_daily_limit.sql` a completed LinkedIn message reply or follow-on counts nothing towards `linkedin_message` either, while a connection request and every other action still count). On LinkedIn, `sales_outreach.linkedin_pre_send_guard` lets a `follow_on` go out wherever a `follow_up` may once the lead has written: allowed when every message of the lead was known before it was decided, blocked as `inbound_after_follow_up_decided` otherwise (`20261014b_linkedin_guard_allows_follow_on.sql`). Outreach sends are also paced: each claim takes at most the remaining quota divided by the five-minute claims left in the seller's open window (`EMAIL_CLAIM_INTERVAL_MINUTES`), so a day's sends go out through the day rather than in the first run. On top of that, every claim takes an `EmailClaimPacing` (required: no caller claims unpaced), which `services.email.send_pacing.claim_paced_email_sends` builds from the `send_pacing`, `send_warmup` and `send_health` rows of `integration.mailbox_setting` and the seller's delivered `email.message.sent` events (`OutreachEventRepository.email_send_history`): nothing while their last email went out less than `min_gap_minutes` ago, at most `max_per_claim` per run and `max_per_hour` in any hour, replies included (`max_sends`); outreach at most `max_outreach_per_day` (30) a day whatever the stage allows; and while their first email through SimpL is less than `len(daily_caps) * days_per_step` days old, outreach today is capped at `daily_caps[step]` against `used_today` (`outreach_daily_cap`; replies uncapped); and after the provider refused the mailbox (`classify_send_refusal`: `blocked` for SMTP 5.7.x, spam or reputation, `limited` for a quota or rate limit; the journey email flow keeps it as `event_data.send_refusal` on the `email.message.failed` event; a notice that the seller's own mail system refused the sender, recorded by sync as `email.mailbox.blocked`, counts as a block too), outreach pauses per the `send_health` row (block: 72 h, then 7 days at 10 a day; limit: 24 h) while replies still go; and when it bounces (`email.message.bounced`, see Email bounces): at least `bounce_min_count` (5) bounces and `bounce_rate_pause` (3 %) of the emails sent in the `bounce_window_days` (7) up to the latest bounce pause outreach until that bounce leaves the window, then 7 days at 10 a day. Gmail, Outlook and IMAP mailboxes alike; a missing or malformed row raises `MailboxSettingMissingError` and nothing is sent (migration `20261019b_mailbox_send_pacing.sql`). simpl_flow's journey email flow claims through `claim_paced_email_sends`. Before claiming, it hands back to the seller (`PENDING` -> `PENDING_APPROVAL`, reason in `payload.authority.block_reason`, the approval it had in `payload.send_hold`) every due email whose approval no longer stands (`hold_unconfirmed_email_sends_for_user`): an auto-approved one (written by the outreach pipeline, `created_by = 'agent_framework'`, with no `authority.approved_by`) when the seller's auto-approval, ICP override merged, no longer covers email (`auto_approval_off`); any one due or approved more than `SEND_APPROVAL_LAPSES_AFTER_HOURS` (72) ago (`approval_lapsed`), except an auto-approved outreach send (first touch, follow-up: not in `QUOTA_EXEMPT_MESSAGE_TYPES`), which stays queued for the daily quota however long it waits (Raff, 2026-11-10); and an auto-approved outreach send (not in `QUOTA_EXEMPT_MESSAGE_TYPES`: a reply or follow-on is not rebuilt cold backlog) written within `MAILBOX_REBUILD_WINDOW_HOURS` (24) after simpl_api's `channel_activation_gate` cleared that connection's queue when a mailbox was connected (`mailbox_reconnected`). Each `approval_lapsed` hand-back writes
+`JourneyLogRepository.claim_pending_email_actions*` claims only due `PENDING` rows with `channel = 'email'`, an `action_type` in `EXECUTABLE_EMAIL_ACTION_TYPES` (`send_message`, derived from the email kinds) **and** a non-empty `recipient_email`. The outreach agent writes its `schedule_followup` wake-ups and other bookkeeping rows on the lead's channel with no message; they are timeline records, not sends, and the claim leaves them `PENDING`. The per-user claim (`claim_pending_email_actions_for_user*`, the one simpl_flow's email sender uses) also takes nothing while the seller is on vacation, while their customer is in the shortlist stage of the onboarding (`sales.user_outreach_held`, simpl_api migration `20261015150100`), or outside their active hours, read through `sales.resolve_active_hours` (unset or invalid = 07:00-19:00 UTC); a due send waits `PENDING` until the window opens. `claim_pending_email_actions_for_user_with_limits` caps only outreach sends (`first_touch`, `follow_up`, any other or missing `message_type`) by the user's remaining daily email quota. A send to a lead who engaged, `QUOTA_EXEMPT_MESSAGE_TYPES` in `journey_dispatch_rules` -- a reply (`payload.message_type = 'response'`, `REPLY_MESSAGE_TYPE`) or a follow-on (`'follow_on'`, `FOLLOW_ON_MESSAGE_TYPE`: written after a call the lead took, while the lead has not written since) -- is claimed first, whatever the quota says and unpaced (`claim_pending_email_actions_for_user(quota_exempt=True)`; `False` claims outreach only), and `sales_outreach.mark_journey_log_completed` does not count a completed email reply or follow-on towards `user_action_usage` (migrations `20261012_reply_sends_outside_email_quota.sql`, then `20261014_follow_on_outside_email_quota.sql`; since `20261130c_linkedin_replies_outside_daily_limit.sql` a completed LinkedIn message reply or follow-on counts nothing towards `linkedin_message` either, while a connection request and every other action still count). On LinkedIn, `sales_outreach.linkedin_pre_send_guard` lets a `follow_on` go out wherever a `follow_up` may once the lead has written: allowed when every message of the lead was known before it was decided, blocked as `inbound_after_follow_up_decided` otherwise (`20261014b_linkedin_guard_allows_follow_on.sql`). Outreach sends are also paced: each claim takes at most the remaining quota divided by the five-minute claims left in the seller's open window (`EMAIL_CLAIM_INTERVAL_MINUTES`), so a day's sends go out through the day rather than in the first run. On top of that, every claim takes an `EmailClaimPacing` (required: no caller claims unpaced), which `services.email.send_pacing.claim_paced_email_sends` builds from the `send_pacing`, `send_warmup` and `send_health` rows of `integration.mailbox_setting` and the seller's delivered `email.message.sent` events (`OutreachEventRepository.email_send_history`): nothing while their last email went out less than `min_gap_minutes` ago, at most `max_per_claim` per run and `max_per_hour` in any hour, replies included (`max_sends`); outreach at most `max_outreach_per_day` (30) a day whatever the stage allows; and while their first email through SimpL is less than `len(daily_caps) * days_per_step` days old, outreach today is capped at `daily_caps[step]` against `used_today` (`outreach_daily_cap`; replies uncapped); and after the provider refused the mailbox (`classify_send_refusal`: `blocked` for SMTP 5.7.x, spam or reputation, `limited` for a quota or rate limit; the journey email flow keeps it as `event_data.send_refusal` on the `email.message.failed` event; a notice that the seller's own mail system refused the sender, recorded by sync as `email.mailbox.blocked`, counts as a block too), outreach pauses per the `send_health` row (block: 72 h, then 7 days at 10 a day; limit: 24 h) while replies still go; and when it bounces (`email.message.bounced`, see Email bounces): at least `bounce_min_count` (5) bounces and `bounce_rate_pause` (3 %) of the emails sent in the `bounce_window_days` (7) up to the latest bounce pause outreach until that bounce leaves the window, then 7 days at 10 a day. Gmail, Outlook and IMAP mailboxes alike; a missing or malformed row raises `MailboxSettingMissingError` and nothing is sent (migration `20261019b_mailbox_send_pacing.sql`). simpl_flow's journey email flow claims through `claim_paced_email_sends`. Before claiming, it hands back to the seller (`PENDING` -> `PENDING_APPROVAL`, reason in `payload.authority.block_reason`, the approval it had in `payload.send_hold`) every due email whose approval no longer stands (`hold_unconfirmed_email_sends_for_user`): an auto-approved one (written by the outreach pipeline, `created_by = 'agent_framework'`, with no `authority.approved_by`) when the seller's auto-approval, ICP override merged, no longer covers email (`auto_approval_off`); a reply or follow-on (`QUOTA_EXEMPT_MESSAGE_TYPES`) due or approved more than `SEND_APPROVAL_LAPSES_AFTER_HOURS` (72) ago (`approval_lapsed`), while an outreach send (first touch, follow-up: not in `QUOTA_EXEMPT_MESSAGE_TYPES`) never lapses, whoever approved it, and stays queued for the daily quota however long it waits (auto-approved: Raff, 2026-11-10; approved by a person: Nico, 2026-11-25, ENG-1329); and an auto-approved outreach send (not in `QUOTA_EXEMPT_MESSAGE_TYPES`: a reply or follow-on is not rebuilt cold backlog) written within `MAILBOX_REBUILD_WINDOW_HOURS` (24) after simpl_api's `channel_activation_gate` cleared that connection's queue when a mailbox was connected (`mailbox_reconnected`). Each `approval_lapsed` hand-back writes
 `pending_actions.approval_lapsed` (`APPROVAL_LAPSED_EVENT`) on the row's connection in the same
 transaction, `action_id` the journey_log id, dated when the approval lapsed (due or approved
 time + 72 h). A person's approval must stamp `authority.approved_by` (`set_pending_with_version`, simpl_api's `approval_stamped_payload_sql`); a pipeline row queued `PENDING` without it is read as auto-approved. If the check fails, nothing is claimed for that seller in that run. A new kind of sendable row must be added to the table before any sender will pick it up. A send with no recipient is never claimed and a sender must never derive one: the row carries its own destination and identity, and from the moment it is `PENDING` or `RUNNING` every payload writer in the repository refuses to change any of `DELIVERY_FIELDS` -- `action_type`, `channel`, `recipient_email`, `cc_emails`, `bcc_emails`, `recipient_linkedin_url`, `recipient_linkedin_urn`, `expected_sender_account` (`assert_delivery_fields_unchanged`, raising `invalid_transition: ...`) -- whatever status the write moves the row to: a claim, a completion or a cancellation that also rewrites one is refused, and so is `admin_override_fields` switching the channel while un-approving. To change a destination, un-approve with the fields intact, edit the draft, approve again. Stamp results with `update_payload` as before; restating the approved values passes, rewriting them does not.
@@ -4119,7 +4528,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   written only through `services.strategy.plan_writer.PlanWriter.write`, which runs the
   deterministic `plan_check.check_plan` first (staleness per person, a 14-day commitment
   horizon, patterns, account caps, one branch per person, refusals, identities, the exit)
-  and returns the refusals instead of writing. A `PlanDraft` with `close=True` (no branch)
+  and returns the refusals instead of writing. A committed branch predicts its replies,
+  and its acceptance only when its moves or steps send an invitation
+  (`plan_check.invites`); the writer drops an acceptance given on a branch that sends none
+  (`plan_check.acceptance_where_invited`).
+  A `PlanDraft` with `close=True` (no branch)
   closes the company (`not_worth_it`) and drops its review; one with `rest_until` (no
   committed branch) rests it until then; any other plan wakes a resting company. The next
   review is the earliest of the plan's date, an intent's date less the commitment horizon,
@@ -4128,32 +4541,64 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `repositories.strategy.directive.OutreachDirectiveRepository.open_for_ulc(ulc_id)`.
   One live directive per identity and person; content never changes (a newer one has
   `epoch + 1`); states move in core only. `services.strategy.directive_emitter.DirectiveEmitter.reconcile`
-  writes them from the current plan (idempotent), and wakes the walk with a
-  `strategy_directive` trigger (or `lead_claimed` for a connection claimed now) whose
-  `trigger_data` carries `directive_id` and `epoch`.
+  writes them from the current plan (idempotent), and wakes the walk with one
+  `strategy_directive` trigger whose `trigger_data` carries `directive_id` and `epoch`,
+  however the connection opened; on a connection the opening created, the `lead_claimed`
+  its insert queued is settled (`directive_delivery.OPENED_BY_DIRECTIVE`), so it never runs
+  as a cold first touch or reaches the planner as a seller taking the person on.
 - **Facts** go back as `outreach_events` the walk writes: `directive.acknowledged` and
   `directive.cannot_follow` (with `directive_id` and `epoch`), `lead.declined` (with
   `decline_class`), `lead.referral.named`, `lead.callback.requested` (with `callback_at`,
   an ISO 8601 date or date and time), `lead.opening.found` (with `text`), plus the
-  existing replies, acceptances and `call.scheduled`
-  (`models.strategy.facts.StrategyFact`). `services.strategy.plan_facts.PlanFacts.scan`
+  existing replies, acceptances and `call.scheduled`, and a lead's hand-off to a colleague
+  (`account.handoff.completed` with `scope` `lead`, read on the colleague's `owner` row: a
+  material fact, re-planned at once as a `manual` envelope naming `to_user_id`; a company's
+  hand-off is no fact) (`models.strategy.facts.StrategyFact`). `services.strategy.plan_facts.PlanFacts.scan`
   reads them and moves directives, branches and the review queue (`sales.strategy_review`).
   The walk never writes a directive, a branch or a plan.
   - A decline, an opt-out and a booked call end what they end at once and are reviewed at
     the end of the window; a referral, a directive that cannot be followed or expired, and
     a finished people read re-plan at once (`models.strategy.review.REPLAN_AT_ONCE`) and
-    are claimed first (`StrategyReviewRepository.claim_due`: those, then first plans, then
-    the rest). A callback is due on its date, an opening at the end of the window.
+    are claimed first with a reply (`CLAIMED_FIRST`; `StrategyReviewRepository.claim_due`:
+    those, then first plans, then the rest, each oldest due first). A callback is due on
+    its date, an opening at the end of the window.
   - `stop_when: refusal` fires only on a `refusal` or `opt_out` decline, from anyone at the
     company; a softer decline stops nobody else's branch.
   - A material fact holds back only the branches on the person it is about (the emitter's
-    `held_back`); nothing pauses a whole company.
+    `held_back`); nothing pauses a whole company. A planner's version keeps the ids of the
+    material facts its turn read (`company_plan.facts_seen_ids`, migration
+    `20261130120600_strategy_planner_and_agent_framework.sql`): a fact not among them holds the
+    person back whatever its time; a version with none is compared on `facts_seen_until`
+    (`CompanyReads.stale_people`).
+  - A person who left the company is a material fact about them: the `lead.company.left`
+    event `services.outreach.contact_left.record_contact_left` writes once, dated when we
+    learned it (`StrategyFact.CONTACT_LEFT`). It holds their steps back, releases a step the
+    warm start would carry, and is a `new_fact` reason.
 - **Entry**: a company offered to a seller of a customer with an active
   `sales.pool_scope` enters `sales.pool_company` and gets a review
   (`services.strategy.pool_entry`). `emits_directives = false` is shadow.
+- **The plan unit** (`models.strategy.unit.PlanUnitKey`: customer, company, ICP or None):
+  one open `sales.pool_company` row per unit, so a company offered for two ICPs is two
+  units with two plans, reviews, leases and runs. The manual profile, for a company outside
+  any ICP, is `admitted_icp_id` NULL (`PlanUnitKey.manual`): no ICP row stands for it.
+  `PoolEntryService.admit(unit, entered_by=, at=)`; `PoolCompany.unit` reads the key back.
+  A unit keeps its profile; its ICP deleted, it closes `not_in_target`. Until
+  `pool_company_one_open` is dropped (its part in
+  `20261130120600_strategy_planner_and_agent_framework.sql`), a second unit of a company
+  admits as `pair_taken`.
+- **One person, one plan, one seller at a time** (`services.strategy.person_holds`): each
+  person is held by one unit of the customer: the one with a live committed branch on
+  them, else a live directive, else (free) the unit of the ICP of the customer's newest
+  connection to them at the company, else the company's oldest unit. Other plans read
+  them as `PersonView.held_by_other_plan` and the plan check refuses them
+  (`person_held_elsewhere`); the database keeps one live committed branch and one live
+  directive per customer and person (`plan_branch_one_live_per_person`,
+  `outreach_directive_one_live_per_person`). A fact, a reply's wake and a turn's mid-turn
+  arrivals go to the unit holding the person.
 - **Jobs** for simpl_flow to deploy: `services.strategy.jobs.admit_offers`,
-  `scan_facts`, `reconcile_directives`, `observe_outcomes` (scoring, below) and
-  `report_health` (overdue or failed reviews alert).
+  `scan_facts`, `run_intake` (the planner's intake, below), `reconcile_directives`,
+  `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert) and
+  `rank_proposals` (the proposal queue's ranks, below).
 - **Scoring** (`services.strategy.scoring`, 0.8.357): `observe_outcomes` writes one
   `sales.strategy_outcome` row per person tried once the try's 30 days have passed, never
   earlier, whatever happened to the branch: `directive` (a strategy directive opened on the
@@ -4173,27 +4618,629 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   says whether an exchange call may be asked of a connection's person now: none in 90 days,
   no opt-out, fewer than two refusals, over every connection of the customer to them.
 - **Planner run**: `services.strategy.planning_run.run_planning(db, planner, now=...)` claims
-  due reviews, reads each company's `dossier.PlanningDossier`, asks the planner (the model,
-  behind `PlannerPort`, implemented in simpl-outreach), writes through `PlanWriter`, and
-  sends refusals back to the planner at most twice. A spent `daily_plan_budget` defers the
-  review to the next UTC day.
-- **Company people read**: a branch may target a role (`plan_branch.target_role`) instead of
-  a lead. When its window opens the emitter queues one `sales.people_search_request` on the
-  branch's identity (`services.strategy.people_reads.PeopleReads.request_for_branch`) and
-  the branch waits (`people_read`). `services.strategy.people_search_runs.run_people_searches(db,
-  operations=DatabaseLinkedInOperations(db), now=...)` runs the queue on the sellers'
-  extensions, one company people search per keyword (`search_company_people`, paced as
+  one due review at a time, right before its turn, and runs one planning turn on each
+  (`services.strategy.planning_turn.run_turn`): a reply turn when the review was asked for
+  one, woken by the unit's newest unanswered reply and answering every reply since the
+  unit was last planned that no settled turn answered (`replies_to_answer`; the older ones
+  ride in `TurnTrigger.also_answers`), else a scheduled turn. A claim no turn came back to fails once its attempts are spent, and the health
+  check counts it overdue. The turn reads the company's
+  `dossier.PlanningDossier`, asks the planner (the model, behind
+  `services.strategy.turn_input.PlannerPort`, implemented in simpl-outreach), writes
+  through `PlanWriter` under the review's lease, and sends a refused or unusable answer
+  back at most twice. A refusal about a legal-set key keeps the key apart
+  (`PlanRefusal.key`, `render(served)`): the turn sends it back as the dossier served it
+  (`TurnRefs.served_key`: `peer_reach@p2`), and the run record keeps the ids. A spent
+  `daily_plan_budget` defers the review to the next UTC day.
+- **The planner's port** (`turn_input`): `prepare()`, `render(turn: PlanningTurnInput) ->
+  ServedInput` (pure: the same turn always gives the same text) and `answer(turn, served)
+  -> PlannerAnswer` (candidates best first, or `unusable` with the reason, and `served_by`:
+  the `ServedModel` that answered, read from the agent framework's audit, fallbacks
+  included; `answer`, the answer as the model gave it, in the port's own format). The model
+  gets exactly `served.inputs()`. A call that fails raises. The attempt after a refused or
+  unusable answer gets that answer back beside the refusals
+  (`PlanningTurnInput.refused_answer`, `None` on a first attempt or after a restart), so
+  the port can show the model what the refusals are about.
+- **A reply wakes the planner at once** (`services.strategy.reply_wake.plan_reply_at_once(db,
+  planner, ulc_id=..., now=...)`): called once the `*.message.received` fact is committed.
+  For a person whose company is in the pool of a scope in shadow (active,
+  `emits_directives` false) it claims the review (`StrategyReviewRepository.claim_for`) and
+  runs a reply turn: the dossier carries what the person wrote and the thread before it
+  (`PlanningDossier.reply`, `reply_thread.ReplyContext`, quoted: clipped, links cut to their
+  host, addresses and phone numbers replaced), one model call (one more when its answer is
+  refused or unusable), whatever the plan budget. Any other scope or company gets no turn
+  (`ReplyWakeStatus`); a reply a turn already planned is not planned again; when another
+  turn holds the review the reply waits behind its claim, due at once, and the planner run answers it with a reply turn.
+  Never raises: a failed call is recorded and the review given back, retried by the
+  planner run as a reply turn.
+- **Every model call is recorded** in `sales.planning_run` (`run_record.PlanningRuns`, append
+  only, service role only): the typed turn input, the agent's input as text byte for byte
+  with its sha256, the candidates with the check's refusals and each one's probability of
+  being chosen (the first accepted is written: 1, the rest 0), the choice, the outcome
+  (`RunOutcome`), the plan written, and the model that answered; `company_plan.model` is
+  that model. `run_record.replay_input(record, planner)` gives a stored run's input again,
+  refusing it (`ReplayMismatch`) when the planner renders the stored turn differently.
+- **One writer per company**: `PlanWriter.write(..., lease=PlanLease(claim_token,
+  plan_version))` writes nothing when another turn took the claim (`lease_lost`) or a
+  version was written since the turn read its plan (`plan_moved`: the turn starts again).
+- **Facts that arrive during a turn** (`mid_turn.MID_TURN_RULE`): a reply or an accepted
+  invitation discards the attempt and the turn starts again on it; anything else waits for
+  the next turn: a review request made while a turn holds the claim is kept in
+  `strategy_review.pending_reasons` / `pending_due_at` and survives the turn's end. When
+  the check refuses every candidate and one chooses or turns down an action the dossier
+  offered that the check's legal set no longer offers (`plan_check.withdrawn_keys`), the
+  attempt is discarded too (`discarded`, detail `no longer legal: …`) and the turn starts
+  again on a new dossier with no refusal sent back; a key withdrawn again from a new
+  dossier is refused as usual and logged (`strategy.legal_set_disagrees`).
+- **Company people read**: a branch always names a person (a branch with no
+  `target_lead_id` is `bad_target`; `plan_branch.target_role` is never written, and the
+  `new_person_discovery` play is retired, migration
+  `20261130130000_strategy_retire_new_person_discovery.sql`). The planner finds people by
+  searching the company inside its turn: `strategy_search_people(roles)`
+  (`services.strategy.turn_searches`; no roles reads the company's members with no keyword,
+  the first page of its People tab through `list_company_people` as autopilot does, stored
+  as `people_reads.MEMBERS_KEYWORD` = "company people page"; or up to three short role words
+  per call), offered when
+  the turn runs with a searcher (`run_planning(..., searcher=TurnPeopleSearch(operations=
+  DatabaseLinkedInOperations(db)))`, `planner_tools.TurnPeopleSearch`, wait 2 minutes). It
+  reserves one `people_search` of the turn's three and searches at once on the customer's
+  freshest seat (`people_searches.search_now`), and returns the people with new refs
+  (`TurnRefs.add_person`), their title and the plays legal for them now; the answer plans on
+  them in the same attempt. No queue and no job: before planning, a turn with a searcher runs
+  its own search the same way when no search covers the company's roles
+  (`ProfileReads.search_for_turn`: the members read, then the ICP's search words). A search
+  is a `sales.people_search_request` row written `claimed` when it starts and finished
+  `done` or `failed`; the members read goes through `list_company_people` (core paces it and
+  picks the read that fits the account; none fitting counts as `no_members_read`), any other
+  keyword through one company people search (`search_company_people`, paced as
   `company_people_search`; the search autopilot runs, not the global `people_search` capped
-  at three results): every profile read becomes a `sales.lead` with a current `lead_experience` at
-  the company (autopilot's `AutopilotLeadService.bulk_upsert_from_linkedin`), and the company
-  is reviewed at once (`people_read`). People at a company are those leads, whoever read them
-  (the dossier lists them with the headline read). A role read within 30 days (failed within
-  7, or still open) is not read again: the plan check refuses it (`role_already_read`).
+  at three results). Every profile read becomes a `sales.lead` with a current
+  `lead_experience` at the company (autopilot's `AutopilotLeadService.bulk_upsert_from_linkedin`);
+  nothing is woken, the turn plans on them. People at a company are those leads, whoever
+  read them (the dossier lists them with the headline read). A role searched within 30 days
+  (failed within 7, or still running) is not searched again: the tool gives what that search
+  found. A failure that may pass (a dropped channel, throttling, the wait reached, a pacing
+  slot past it) keeps the people already read, is stored `passing:<code>` and covers nothing,
+  so the role may be searched again at once (`people_reads.covers`); a search a raised turn
+  left `claimed` is ended `passing:abandoned` by the company's next turn
+  (`people_searches.end_abandoned`). Each read in the dossier says when its roles may be read
+  again (`PeopleReadView.covers_until`, `people_reads.covered_until`; `None` while it runs).
   Search batch helpers shared with autopilot: `services.linkedin_proxy.search_batches`.
+- **A connected person is read before outreach; nobody else is** (`services.strategy.profile_reads`, migration
+  `20261130120600_strategy_planner_and_agent_framework.sql` for the wait): the research API reads a
+  person's profile as the child of a person research request (its `profile_read`, on the
+  seat the submit names through the extension, else the policy's provider; "OSINT research
+  contracts" below), and the planner's link to it is a `profile` row of
+  `sales.strategy_research_request`. A person is *read* when a profile link of them landed
+  within 14 days, or a `linkedin.profile.viewed` event of them within 14 days names the
+  positions the view stored (`event_data[profile_reads.VIEW_POSITIONS_KEY]`, the
+  `sales.lead_experience` ids: outreach's employment check before a first message),
+  whichever customer's (`profile_reads.read_status`: what is read is shared); queued, refused (no LinkedIn profile, computed with no row; a refusal of the
+  research API; `no_profile_read`, the person research read no profile) or failed come
+  from the customer's own links, held 7 days. Only a person connected on LinkedIn with one of
+  the customer's identities is read (`ProfileReads.connected`: a `sales.connection` row, or an
+  acceptance on one of the customer's connections), as the walk reads a profile only before
+  the first message after an acceptance; anyone else, a search's people included, is
+  `not_connected` (a planner tool's read of them answers `not_connected`). A scheduled turn
+  asks for a read of every unread, connected person its unit may plan, submits the reads
+  to the research API and follows them until their requests' `pages_due_at`
+  (`turn_research.gather_research`); while one still runs it keeps its claim with
+  `strategy_review.waiting_reads_until` and ends `waiting_for_reads`, and the review comes
+  due when that wait ends: that turn lands what ended and plans with what landed
+  (`ProfileReads.turn_wait`: the active `person` and `profile_read_linkedin` policies'
+  `pages_due_s` + `finish_window_s`; 29 minutes, the seeds' windows, when either cannot be
+  read). A turn that
+  answers a reply or an acceptance asks and never waits. The dossier carries each
+  person's `PersonView.profile_read` (`PersonRead`: status, why, next read, and for a read person their stored positions from
+  `sales.lead_experience`; posts read as not read). The plan check refuses a planner plan
+  that starts outreach to an unread person the customer never touched (`person_unread`)
+  only when a read of them can come (`PersonRead.awaits_read`): a person not connected, or
+  with no LinkedIn profile, is planned from what is stored of them.
+  A turn submits a profile link (`turn_research.submit_link`) as
+  `ResearchSpec(lead_id=..., seat_user_id=...)` under the `person` policy, the seat being
+  `ProfileReads.reading_seat`: of the customer's identities connected with the person, the
+  one connected most recently that is one of the customer's seats (`ProfileReads.seats`:
+  active, its own or lent by an open loan, its extension seen within
+  `EXTENSION_ACTIVE_FOR`, a day, whether or not its messages go out on their own); none
+  when no such seat is left, and the read goes to the provider. People searches go on the
+  seat seen most recently (`freshest_seat`).
+- **Who writes a branch**: only an identity whose messages go out on their own
+  (`sales_domain.outreach_prefs.sends_on_its_own`: `active_automation` on and
+  `auto_approval.enabled` true; `CompanyReads.senders`, the turn value
+  `identity.sends_on_its_own`). `PlanContext.identities` holds only those, so the legal
+  set offers no play to another identity and the check refuses a branch on one
+  (`identity_not_available`). The dossier still lists every active identity, flagged
+  (`IdentityView.sends_on_its_own`): a thread it wrote keeps its ref, and its extension
+  still reads and searches.
+  It follows the child read: it
+  lands when the read is `ready` (recording the read it landed on in `osint_child_id`,
+  followed or not), ends unavailable when the read ends otherwise or passes
+  its deadline, or with `no_profile_read` when the person research ends with none; a
+  queued profile link of a person read since it was queued is never submitted and ends
+  unavailable (`already_read`). The other way round, `ProfileReads.landed_read(lead_id,
+  now=)` gives the newest profile link of the person that landed within 14 days (any
+  customer's) with the positions its read saw (`osint.reads.positions_read`: the ids in the
+  read's own ready `profile_read` event, the rows it wrote and those already there, never
+  the lead's other stored rows), for outreach's employment check to take instead of a
+  view: one view or read of a person, whichever comes first. How
+  many profiles a seat reads a day, and when the read falls back from the seat to the
+  provider, is the research API's (`profile_read_linkedin`'s readers). Caps: `services.strategy.read_caps.READ_CAPS`.
+- **Who moves on LinkedIn, and how the planner picks a seller** (ENG-1363): a plan's
+  LinkedIn moves run on the identity's extension, so only an identity whose extension was
+  seen within `plan_check.LINKEDIN_SEAT_ACTIVE_FOR` (7 days; `CompanyReads.linkedin_seats`,
+  the turn value `identity.linkedin_active`) takes new LinkedIn work. A play that runs only
+  on LinkedIn is not legal from a quiet seat for a person it does not already work, and the
+  check refuses a committed branch with a LinkedIn step from one (`no_linkedin_seat`)
+  unless it carries on that seat's live branch to the same person: the thread stays with
+  its seller, and the walk sends its queued moves when the extension is back. A LinkedIn
+  message goes only to a connection of the identity that writes it: a person in its own
+  network (`sales.connection`) or who accepted its invitation (`person.connected_on_linkedin`
+  is whether any identity of the customer is, the `message` row's condition). The check
+  refuses a branch from an identity the person is not connected with that can reach a
+  message other than through the acceptance of its own invitation, or any LinkedIn step
+  once a colleague is connected with them (`message_not_connected`), and the legal set
+  offers that identity such a play only on email. The dossier lists, for each person, the
+  identities they are connected with (`PersonView.linkedin_connected_with`, the same set the
+  check reads), so the planner picks who writes them on LinkedIn. Since 0.8.625 each person
+  also carries the customer's connections to them filed under another company
+  (`PersonView.connections_elsewhere`, turn value `person.connections_elsewhere`:
+  `ConnectionElsewhere` with the identity, the company's name, the stage and whether the
+  thread holds a message), a colleague already working them there that `connections` never
+  shows. It flags a quiet seat
+  (`IdentityView.linkedin_active`)
+  beside the live branches the identity carries across the customer's plans
+  (`live_branches`). It also gives each person's languages and the language each identity
+  would write to them in (`PersonView.languages`, `writes_in`:
+  `plan_check.person_language_view`, the check's own resolution), and the customer's own
+  team rules (`PlanningDossier.team_rules`: `sales.responsibility` without the default
+  meetings row and the covers; `TeamRuleView.taken_by_id` is the owner, so a reader shows
+  them by their identity ref). `live_branches` counts on `plan_branch_one_live_per_person`
+  (live states, a person named), not on every branch row a plan ever wrote.
+- **The planner chooses among catalog rows** (`models.strategy.actions`,
+  `services.strategy.legal_set`, migration `20261130120600_strategy_planner_and_agent_framework.sql`):
+  an action type
+  (`ActionType`) is code with its executor contract (`ACTION_CONTRACTS`); a catalog row
+  (`sales.strategy_action`, `CatalogRow`) is data: its type, when it is allowed (a
+  rule-language condition over the facts of `services.strategy.fact_registry`, values
+  never verdicts, every threshold in the row), approval, limits, risk, cost, outcome
+  event, test cases, version and status (draft, shadow, active, ad hoc, retired). The
+  seed: the seven patterns as plays, the walk's seven moves, `rest_company`,
+  `close_company`.
+  `legal_set.legal_actions(context, facts, rows, people=...)` is the one function for
+  what is legal (`wait`, `stop`, `ask_human` always), after the hard limits in code
+  (`services.strategy.hard_limits`) and the row's own limits over its uses
+  (`services.strategy.catalog_uses`: `quota_per_day` per seat and UTC day,
+  `cooldown_days` on the person or the company, and an `exclusion_group` whose other rows
+  wait out a used row's outcome window on the same target, the same for every row; no play
+  row sets one, so a plan may change play on a person, and may ask them again: what they
+  were last asked and the play last opened on them are facts, `person.last_ask.*` and
+  `person.last_play.*`). The people cap is a limit on the plan as a whole: the set carries
+  `new_people_left` and `new_people`, and the check refuses a plan naming more new people
+  (`people_cap_exceeded`). `PlanWriter.legal_set(...)` reads it, the dossier
+  carries it (`PlanningDossier.legal_set`, stored with the run record), and the plan
+  check refuses a planner plan whose branch names no legal key or another one
+  (`action_not_legal`, `action_mismatch`); closing and resting go through
+  `close_company` / `rest_company` (`PlanDraft.company_action`). While a card about a person
+  waits for the seller (`person.card_pending`: a `request_human_review` or
+  `request_user_feedback` row in `PENDING_APPROVAL` on any of the customer's connections to
+  them, not stamped `payload.plan_step`), no message, email or invitation to them is legal,
+  so the emitter holds such a step until the seller answers; a play on them stays legal. A
+  card a plan step's walk wrote (stamped) is that step's row and holds nobody. A person
+  who said no or opted out gets one closing answer to their own no: while the message the
+  walk read as their refusal or opt-out (`lead.declined`) is the last one on a connection,
+  and for `hard_limits.CLOSING_ANSWER_WINDOW` (7 days) after it
+  (`UnitFacts.closing_answers`), their plays are legal for that connection's identity only (never for another identity, whatever live branch it has on them), with
+  message moves only, and the check accepts one branch from it whose one step writes a
+  message (else `person_refused`); that branch, carried on as it is, stays until it ends.
+  The walk writes it as its answer to their message, so it asks nothing after a refusal or
+  an opt-out (`call_ask`). A stage the seller set gives none (Not Interested with a plain
+  last message is not their no), nor a no they wrote again after, nor one older than the
+  window. A person the customer closed after a call (Disqualified, Lost
+  after a call: `PlanContext.closed_after_call`) gets none, and an opt-out the walk moved
+  to Opted out gets none in effect: the dispatch authority cancels every send there but
+  the walk's own farewell. Keys:
+  `<row>@<lead id>`, or the row key for the company. Facts per kind of finding
+  (`finding.<kind>.count`, `finding.<kind>.days_since_newest`) count only matched,
+  dated findings still valid (`services.strategy.findings`, `sales.strategy_finding`, a
+  proposed contract with the research service, nothing writes it yet); a branch's
+  `evidence` must be matched on a hard key (`evidence_not_usable`), or by judgment while
+  `strategy_setting.judgment_matches_as_evidence` is on (since migration 20261202150000)
+  and the finding quotes its own source, words and link (`findings.quotes_its_source`).
+  A finding's words are `findings.source_quote(finding)` (its excerpt on one line, control
+  and format characters and line separators folded to spaces; `None` when nothing is
+  left), the one rule for whether it can be quoted: a step's angle may rest on a finding
+  only when it has them (`angle_evidence_unquotable`; the writer quotes what an angle
+  rests on, and outreach's binder gives it this text).
+  A planner answer may carry one
+  `ProposalDraft` beside its choice: `services.strategy.proposals.ProposalQueue.file`
+  keeps one queue row per normalized condition and action (`already_requested` after),
+  caps proposals with no condition per customer, refuses one that loosens a hard limit,
+  and the dossier shows the unit's proposals and their status.
+- **A planner may describe a play no listed one is for** (`services.strategy.made_plays`,
+  migration `20261201120000_strategy_made_plays.sql`, which must be applied before a
+  simpl_core of 0.8.593 or later writes a planner's plan). A committed branch sets
+  `BranchDraft.play = DescribedPlay(why=...)` (one sentence for the team) with
+  `pattern_key=""` and `action_key=None`, its objective `call` or `reach` and, for a call,
+  its purpose; `play` is `None` on every other branch and on stored runs. The writer takes
+  it to its cell, `<situation>_<ask>` (`made_plays.CELLS`, twelve keys: the person's
+  situation by the walk's `mode_for` rule, `reply`, `first_message` or `follow_up`, times
+  `reach`, `call_sales`, `call_discovery` or `call_exchange`; a reach is stored as
+  `reach`/`sales`) and sets its pattern and action keys; the first use writes the cell's
+  pattern and an `ad_hoc` play row, both by code, with the approvals every seeded play
+  has. An ad hoc row is legal to every identity only in the draft that describes it, then
+  to the identities whose live branch carries it (`LegalAction.described` marks it); a
+  play a live branch carries stays legal for its carriers whatever its condition. The
+  check refuses a description on an intent, one asking to be known, one with no why, one
+  on a cell the team rejected or retired (`made_play_retired`, with the reason), and a
+  described branch that names none of the listed plays that fit it among its
+  alternatives (`fitting_play_not_weighed`, one refusal per fitting key,
+  `plan_check.fitting`). A written version files each unsaved cell's row proposal beside
+  the planner's own (`WriteResult.made`, `MadePlay.proposal`); the owner saves it with a
+  version of the same key (`LearnedChanges`, going active retires the ad hoc one) or
+  rejects it (its ad hoc row is retired). A change drafted from a cell's proposal under
+  another key is refused (`invalid_content`): to give the play a better name, draft a row
+  of the new key without the proposal, then reject the cell's proposal as saved under it
+  (`saved as <key>`). Every dossier lists the decided cells with their
+  reason, and lists a pattern only when an active or shadow row plays it or the current
+  plan is on it. `directive_reads.AwaitingDirective` carries `play`, `described`,
+  `play_description` and `why`: the unit's reason for the cell, the first one it gave,
+  which may be about another person (show it as the unit's, not as that branch's). Older
+  cores cannot read planning runs this one writes
+  (`BranchDraft.play`, `LegalAction.described`): relock readers first.
+- **A long plan, one step at a time** (`models.strategy.plan_body`,
+  `services.strategy.plan_body_check`, `timers`, `timer_runs`, `tripwires`, migration
+  `20261130120600_strategy_planner_and_agent_framework.sql`):
+  a planner's `PlanDraft.body` (`PlanBody`: diagnosis with the events and findings it rests
+  on, intent, rejected alternatives with a reason code, assumptions each with a
+  rule-language tripwire, dated predictions, stop conditions, next research date, the
+  change of approach) is stored in `company_plan.body`; each committed branch's
+  `steps` (`PlanStep`: move, channel, delay, expected event and window, next step on the
+  observation and on silence, evidence, an angle from `sales.strategy_angle_use`) in
+  `plan_branch.steps`, and only the current step reaches a directive. A step is a view,
+  an invitation, a message or an email (`actions.STEP_MOVES`): it never reacts or
+  comments (the walk does either only on its own light touch) and never looks an
+  address up (an email step to someone with no address on file looks it up itself, and
+  no outreach event records an address found); `ActionContract.step` is false for the
+  three. The legal set lists none of them as a person's move, the dossier shows each
+  pattern's step moves only (`PatternView.allowed_moves`), and the plan check refuses
+  such a step (`step_move_not_a_step`). The
+  emitter re-checks a step against the legal set when it emits it, reading a connection
+  whose person spoke last as one the step answers (`UnitFacts.spoke_last`), as the walk
+  does (else the branch waits
+  `step_not_legal` and a `step` envelope with the person and the move asks a review at
+  once, or at the review when the emitter found the same person's same move not legal
+  inside the unit's review window). A version sets typed timers
+  (`sales.strategy_timer`): `wake` (review date, a step window that says to review)
+  starts a planning turn, and on the research date asks for a refresh of the company's
+  research instead; `continue` runs the step chosen for silence with no
+  model call when nothing new arrived. A step's timer, of either kind, goes on with the
+  step's `on_observed` instead when its expected event happened on the branch identity's
+  connection inside the step's window (`timer_runs.observed_next`): a step, a turn, or the
+  branch's end (`stopped`, its directive withdrawn) (`timer_runs.run_timers(db, now=...)`, for a
+  simpl_flow deployment, off; once `run_deadline` (default `RUN_DEADLINE`, 4 min) has
+  passed on its `clock` a run starts no new timer and returns its `TimerRun` with
+  `deadline_reached`, and a timer another worker holds is counted `skipped` and left to
+  it for the rest of the run). Tripwires are evaluated on every wake and stored
+  (`sales.strategy_tripwire_fired`); the dossier shows them with the plan's body, steps
+  and pending timers. The warm start: a committed step in its window is carried on, the
+  approach changes only with a change whose reason holds (`approach_changed_without_reason`,
+  `step_window_open`; `planned_review` holds once a branch of the version ended or an
+  intent's date came inside the horizon since a turn last kept the version, or the
+  version's review date came, as well as on a step that closed where it said to review),
+  and a draft that carries everything on writes no version (`unchanged`). Each gap in the body or the steps has its own refusal code.
+- **The planner reads, researches and consults the playbooks** (`services.strategy.planner_tools`,
+  `planner_requests`, `research`, `turn_research`, `research_pages`, `spending`, `playbooks`,
+  `turn_refs`;
+  migration `20261130120600_strategy_planner_and_agent_framework.sql`):
+  - *Tools.* A turn that may start outreach (`planning_turn.starts_outreach`) passes the
+    port `PlannerPort.answer(turn, served, tools=PlannerTools(...))` and
+    `PlanningTurnInput.tools_offered`; a reply turn, and a scheduled turn answering a reply
+    or an acceptance, passes `tools=None`, and the port must then offer no tool. The tools
+    (`PLANNER_TOOL_IDS`, registered in the agent framework's `ToolRegistry` on import of
+    `planner_requests`): `strategy_person`, `strategy_thread`, `strategy_findings`,
+    `strategy_history`, `strategy_playbook` (kind checked, today `inbound`, the customer's
+    `integration.ingestion_playbook` sections), which spend nothing, and
+    `strategy_request_read` (profile reads of people, never research),
+    `strategy_ask_research` (one typed research API request: `about` the company or a
+    person ref, an optional research `policy`, `why`, `when`; no topic and no free text
+    leaves the planner in a request) and `strategy_search_people` (the in-turn people
+    search above; unavailable without a searcher). Arguments are refs (`turn_refs.refs_for`, the one numbering
+    the rendering and the answer mapping read too); results are typed, bounded, quoted,
+    list the refs they show in `cites`, and never raise.
+  - *Turn state* (`services.strategy.turn_calls`, migration
+    `20261130140000_strategy_planning_turn.sql`): a turn is a `sales.planning_turn` row
+    (`running`, `waiting` for research it asked before deciding, `done`; one open per
+    company) with its people in ref order, and every tool call a
+    `sales.planning_turn_call` row, unique per turn, tool and arguments. Every tool goes
+    through `planner_tools.recorded`: a call made again in the turn (a refused answer, the
+    chain's fallback, a turn picked up again) gets the stored result when it is final; one
+    whose answer was still to come (`requested`, `asked`, `already_asked`) runs again and
+    keeps the newest. Each attempt's input shows the turn's calls
+    (`PlanningTurnInput.earlier_lookups`, newest 16, 6,000 characters each) and keeps its
+    people's refs (`turn_refs.in_order`); the port maps the answer with `tools.refs`, which
+    holds the people a search found. A turn that raised stays open and the review's retry
+    picks it up (no new turn id, its spend and calls kept); `give_back_failed` closes it
+    when the review is out of attempts.
+  - *Research inside the turn*: with `run_planning(..., researcher=TurnResearch(osint=...,
+    pages=StoredPageReader(...)))`, a question asked `before_deciding` is submitted and
+    followed at once (`turn_research.run_question_now`, waiting no longer than the
+    request's `pages_due_at`), landed, and the tool returns the pages it read
+    (`research_pages.pages_read`, 6 pages, 2,500 characters each). One still running then
+    holds the turn until its wait ends; the next turn lands it. A question asked
+    `for_later` is submitted at once and the turn plans now; nothing wakes the planner when
+    it lands: the company's next turn reads its pages.
+  - *Findings to cite.* `PlanningDossier.findings` lists the unit's findings that count
+    (newest event first, at most 30, each with `usable_as_evidence` and `quotable`), so a
+    step's evidence and angle can rest on one; `PlanningDossier.research` lists its
+    research requests.
+  - *Research* goes through the research API (`services.osint`, "OSINT requests" below):
+    the planner never runs it, it writes a link (`sales.strategy_research_request`, its
+    record) and the turn that asks submits it to `osint.request`, whose worker
+    (simpl_scraping's research pool) is the only reader. No job submits, polls or lands
+    research. `ResearchRequests.ask` files a typed `ResearchBrief` (`ResearchAbout`
+    company or person, the policy key typed as the research API's `Key`); the same request
+    on the same company within 30 days returns the stored answer. Before deciding, on a
+    turn that may start outreach, a question still running at its `pages_due_at` keeps the
+    answer unwritten (`planning_run.outcome = 'waiting'`) and the turn keeps its claim
+    until its wait (30 minutes at most) ends. Every turn asks for the company's base
+    research when none landed in 90 days (none ended unavailable in 7); a turn that may
+    start outreach submits it and follows it with its reads. The plan's research date asks
+    for a refresh (`timer_runs`, outcome `researched`), never a turn: the next turn submits
+    it.
+  - *Submitting and landing* (`services.strategy.turn_research`, typed by
+    `OsintRequestsApi`): `submit_link` submits a queued link as the unit's customer, source
+    type `planner`, purpose `outreach_planning`, idempotency key `planner:<link id>` (a
+    retried submit gets the first request); a base research or a refresh is
+    `ResearchSpec(company_id=...)` under the `company` policy, a question the
+    `ResearchSpec` its brief names (company or lead id with its policy key). The admission
+    is kept (`osint_request_id`, `admission`: `created`, `existing`, `fresh` or `joined`,
+    the last two another customer's run, shared at no cost) and the link's hold is cut to
+    the request's `deadline_at`. `budget_spent` with a `retry_at` leaves the link queued
+    until then, holding no turn, for the unit's first turn after it; any other refusal
+    ends it `unavailable` with the reason; a submit that raises leaves it queued, holding no turn, for the unit's next turn, up to
+    `SUBMIT_ATTEMPTS` = 4 before it ends `submit_failed`; a link whose brief or request
+    cannot be built ends `invalid_request`. `follow_link` follows a submitted link's
+    request with the research API's `follow` until it ends or its `pages_due_at`, and
+    `land` ends it: `landed` when its request ended `done`, else `unavailable` (`failed`,
+    `refused`, `expired`, `unknown_request`, ...). `gather_research` is a turn's research
+    before it plans: the unit's queued links submitted, the links holding the turn followed
+    together, the others landed when their request ended. The planner's database login
+    needs `osint_caller` and simpl_core's `search` extra (the OSINT read models import the
+    search index).
+  - *Pages, not findings* (`research_pages`, `turn_research.research_pages`): a turn that
+    may start outreach reads the raw pages its unit's landed research read
+    (`PlanningTurnInput.research_pages`: the newest company research's 6 pages and the 3
+    newest questions' 3 pages each, 2,500 characters a page; pages the research API found
+    `same`, hard-key matches first, read from the scraper's page bucket). No model extracts
+    findings from research: a research landing writes none and wakes nothing. Findings come
+    from signal matches only (`signal_findings`, `company_news`); their news still wakes a
+    unit once per source. A request the research API no longer has is skipped with a
+    warning (`strategy.research_pages_request_gone`).
+  - *Spend.* Each read, search and question a turn's tool call asks for reserves units in
+    `sales.strategy_spend` under the turn, within `RESEARCH_CAPS.turn_ceiling`. What
+    research costs a customer each day is the research API's per-customer budget per kind
+    (and its `planner` cap, when a policy version sets one).
+  - *Run record.* `PlannerAnswer.tool_calls` (`turn_input.tool_call_records` over the
+    framework's audit entries) is stored in `planning_run.tool_calls`;
+    `run_record.tool_results_cited(record)` gives the tool refs the written plan rests on.
+- **Outcome rates update the planner's estimates** (`services.strategy.attempts`, `rates`,
+  `estimates`, `prediction_scores`, `learning_report`; migration
+  `20261130120600_strategy_planner_and_agent_framework.sql`):
+  - *Attempts* (`sales.strategy_attempt`): a planner branch on a play is tried from its
+    first directive's opening; its outcome is the row's `outcome_event` inside the row's
+    `outcome_window_days`, else `silence`, written once the window closes
+    (`attempts.open_attempts` / `close_attempts`); a held call (`call.held`) and an opt-out
+    (`lead.declined`, `opt_out`) are recorded beside it. `arm` (`planner`, `explore`,
+    `holdout`) and `propensity` are where a draw's assignment and logged probability go.
+  - *Rates* (`rates`, pure): counts per play per customer and ICP, and pooled per play
+    across the other customers (counts only, no id), the platform's own account (the
+    customer `is_internal_customer_name` names) a stratum apart that pools with no other
+    customer, in estimates, lessons and the report (`own_account_plays`); the Wilson
+    interval; a rate below
+    `LEARNING_CAPS.min_attempts_for_point` is its interval only. A customer's estimate is
+    its own counts plus the pooled rate worth `prior_strength` attempts (`with_prior`).
+  - *Estimates* (`sales.strategy_estimate`, `estimates.update_estimates`): recomputed per
+    customer, ICP and active play; a value moves at most `max_step` per update inside
+    `lowest..highest`, else the update is refused and stored
+    (`sales.strategy_estimate_update`). The dossier carries them
+    (`PlanningDossier.play_rates`: value or interval only, own and pooled attempts).
+  - *Predictions* (`sales.strategy_prediction_score`, `prediction_scores`): each planner
+    version's near predictions are scored once their date passes, its "call held
+    eventually" at `call_held_horizon`; `summarize` gives the Brier score, skill and a
+    calibration table, per customer (`by_customer`) and overall. Measurement only.
+  - *Report and job*: `learning_report.weekly_report` (pure, counts and play names only)
+    over `report_inputs`; `learning_report.run_learning(db, now=...)` runs the whole loop
+    for a weekly simpl_flow deployment.
+- **The planner's intake** (`services.strategy.intake`, `invitations`, `signal_findings`,
+  `company_news`; models in `models.strategy.intake`; migration
+  `20261130120600_strategy_planner_and_agent_framework.sql`):
+  - *Envelopes and the inbox* (`sales.strategy_envelope`): every trigger or signal of a
+    plan unit is one typed `Envelope` (kind, reason, the event, finding or person it rests
+    on, fields of its kind only: `ENVELOPE_FIELDS`) under a stable key, recorded once per
+    unit with its decision: `wake`, `merged` (joined a review already asked for),
+    `filtered` (with `rule_key`) or `sampled`. `Intake.receive` resolves a person's envelope
+    to the unit holding them and a company's to every open unit of the customer;
+    `Intake.admit` takes a unit already resolved. Reviews asked for any other way are
+    recorded too (`ReviewRequests`). The dossier carries the unit's inbox since its last
+    plan (`PlanningDossier.inbox`, at most `MAX_INBOX`).
+  - *Always wake* (`ALWAYS_WAKE`): reply, acceptance, referral, booking, a seller's manual
+    action, a timer, a read that landed, an unanswered invitation, the company's entry,
+    every company change. A company change is due at most `INTAKE_CAPS.company_change_wait`
+    after it arrived, so a burst is one turn.
+  - *Company changes*: a finding new to the unit (`findings.news`), from research or from
+    an ICP signal match (`signal_findings.scan_signal_matches`: one finding per matched
+    article, post or job offer, dated by its own day); a refresh or a match that repeats a
+    known finding admits nothing.
+  - *Rules* (`sales.strategy_intake_rule`): everything else is held to the active rules,
+    conditions in the rule language over the envelope's fields, each with its cases
+    (`failing_cases`); a share of the rejected ones (`INTAKE_CAPS.sample_rate`) on units
+    with no review pending is planned in shadow: the turn records its answer as `sampled`
+    and writes nothing. A real reason that joins a sampled review makes a normal turn.
+  - *The invitation timer* (`sales.strategy_invitation_timer`): a stored
+    `linkedin.connection.sent` sets one on its person, due after the `invite` row's
+    `wake_after_days`; an acceptance or a message cancels it in the scanner's transaction;
+    when due it wakes the planner with `invitation_unanswered` and
+    `address_may_be_enriched` and a sentence saying where a wait lands
+    (`wait_lands_on`); past `window_end_days` it closes with no wake. After it fired, with
+    nothing from the person since (`invitations.unanswered_invitations`), a wait the plan
+    writer writes on that person (the review date, a branch window that opens later, a
+    step's wake) that would end inside the buying window ends on the next of
+    `INTAKE_CAPS.recheck_days` (14, 17, 21, 25, 29; `invitations.recheck_day`); one ending
+    after day 30 is kept.
+  - *Budget*: a spent `daily_plan_budget` moves a turn to the next UTC day and marks its
+    envelopes `deferred_to`; a turn answering a reply or an acceptance is never held.
+  - *Job*: `jobs.run_intake(db, now=...)` runs the signal pass, then the invitation timers.
+- **Learned changes a person approves** (`services.strategy.learned_changes`,
+  `learned_change_reads`, `change_content`, `replay_gate`, `proposal_rank`, `lessons`;
+  models in `models.strategy.change`; migration `20261130120600_strategy_planner_and_agent_framework.sql`):
+  - *The queue*: row proposals are ranked by the open units whose stored facts (their
+    newest turn's dossier) satisfy the condition (`proposal_rank.rank_proposals`, job
+    `jobs.rank_proposals`), never by raises; across customers only counts and the condition
+    are shared. Proposals with no condition are listed unranked. Kinds `lesson` (code, from
+    closed attempts: `lessons.write_lessons`, in `run_learning`), `skill` (a prompt
+    skill's text, filed by a person) and `finding_kind` (a kind of finding for the
+    extractor, seeded) are never filed by a turn; the last two are shared, with no
+    customer, and carry in `ProposalSummary.content` the change the owner drafts from
+    them.
+  - *The owner* (`QueueOwner`): `sales.strategy_setting.proposal_owner_id`, handed over by
+    the owner (the first named by whoever the caller lets in). Every move is the owner's.
+  - *The lifecycle* (`LearnedChanges.draft` / `move` / `reject`): a change to a catalog row,
+    a pattern, an angle use, an intake rule, a finding kind or a skill's text goes draft, shadow, active, retired (or rejected), each move a
+    `sales.strategy_change_step` with who and why; the proposal takes the same status, which
+    the planner reads. A shadow row is evaluated and never legal, reported from the stored
+    turns that listed it (`learned_change_reads.shadow_report`). A skill's text goes from
+    draft to active (its approval) and ships as a seed in the repo that owns the prompt
+    (`learned_change_reads.approved_skills`).
+  - *A new play* is a pattern change, then a row change on it: see *Adding a play* below.
+  - *Gates*: hard limits at every move (`hard_limits.row_loosens`: limits, a comment's
+    approval each time, a found person's first touch once, a found person being one a plan's
+    people search found whom the customer works on no connection the strategy did not open
+    and nobody approved a first touch to, neither on a directive nor on a journey row
+    (`person.found_by_plan_search`); a rule never rejects what always
+    wakes); a row's condition names only registered facts (`fact_registry.unknown_facts`,
+    as for a proposal); the replay gate before a row or a rule goes active (`replay_gate.gate_row` /
+    `gate_rule`: the row's or rule's cases and the pinned turns, `sales.strategy_pinned_turn`,
+    `LearnedChanges.pin`), code only.
+  - *Activation*: the units that raised the proposal are woken at once, then the units a row
+    now matches, spread under half of each customer's `daily_plan_budget` a day
+    (`ACTIVATION_CAPS`), each through the intake as one `activation` envelope.
+- **Commands from other repos** (`services.outreach_commands`; migration
+  `20261130120600_strategy_planner_and_agent_framework.sql`): a change another repo makes to outreach's state
+  is a typed command (`commands.ConnectionStageCommand`: who asked, the connection, the
+  stage, an `idempotency_key`; `new_command_key` for a caller with no natural key). Applying
+  one (`stage.apply_stage_command` on an asyncpg connection, `apply_stage_command_in_session`
+  on a session) records it once in `sales.outreach_command` and makes the stage write the
+  app's writers make (`status_id` and `status_changed_at`, `updated_at` left to the
+  database), in the caller's transaction; a duplicate key writes nothing. Until the
+  migration is applied the record is skipped (`to_regclass`, asked again until the table
+  is there, its absence logged once) and the write goes on as before. For a live
+  customer whose trigger route sends the command's `route_key` to the intake the record
+  is `pending`, and `jobs.run_intake` hands it to the intake
+  (`intake.admit_pending_commands`): a stage move made in the app wakes the planner.
+  The trigger queue's writes are commands too (`queue.queue_trigger`,
+  `queue_trigger_on` for asyncpg callers, `queue_trigger_once`, `merge_queued_trigger_data`,
+  `settle_queued_lead_claimed`; migration `20261130120600_strategy_planner_and_agent_framework.sql`): the
+  repository's own write, recorded under the trigger's type as its route, its envelope keyed
+  `trigger:<id>` as the walk keys it. A merge, a settle, and a once-insert the queue refused
+  (an equal trigger pending; `queue_held_equal` in the record) reach no one.
+- **Step receipts** (`models.strategy.step_receipt.StepReceipt`, read from the outreach
+  worker's `sales_outreach.step_receipt`; `services.strategy.step_receipts.StepReceipts`,
+  run by the fact scan; migration `20261130120600_strategy_planner_and_agent_framework.sql`):
+  `executed` (a view or a lookup the walk
+  carried out) sets the directive's `executed_at` (the move happened; `acknowledged` still
+  only says the walk took it); a `written` or `held_for_approval` step sets it only when its
+  journey row is sent, at the send: the scan follows the row while it waits
+  (`outreach_directive.followed_receipt`) and records its fate (`row_fate`, `RowFate`); a
+  row rejected, withdrawn by the send-time check, cancelled, failed, or still waiting when
+  the directive's window ends admits one `step` envelope (`outcome` the fate) and marks
+  nothing (`ROW_STOP_REVIEWS`); a seller's edit changes the text, not the move. The row
+  followed is the newest on the connection stamped with the step's receipt
+  (`payload.plan_step.receipt_key`; `outreach_directive.followed_row`), so a send resumed
+  from a delivery card is the step's message. A card (`request_user_feedback`) is never the
+  move (`step_receipt.card_fate`): it waits while unanswered (the dossier's `row` says
+  `waiting_for_delivery` or `waiting_for_answer`); a delivery card answered with an address
+  or a channel waits for its resumed send; skipped it ends `skipped` (`delivery_skipped`),
+  any other answer `answered`, unanswered at the window's end `unsent`
+  (`delivery_unanswered`, `delivery_not_resumed`, `card_unanswered`). The play's
+  attempt and an invite's timer open from `executed_at` (only before
+  `sales_outreach.step_receipt` exists does a branch open from its first directive's
+  opening). The continue timer goes on to the next step only when the current one's move
+  happened (`step_receipts.current_step_runs`); otherwise it asks the planner once per step,
+  and the plan check lets a branch whose step cannot run any more change inside its window;
+  `not_executed`,
+  `refused_at_recheck` and `failed` admit a `step` envelope with the outcome and reason,
+  due at once (`step_not_legal`) or at the review (`stale_plan`) by the reason's kind
+  (`step_receipt.reason_kind`: re-check, no effect, `<stage>:<route>`, `rule:<function>`;
+  `step_receipts.classified_review`: `WAITING_REASONS`, `AT_ONCE_REASONS`, `WAITING_ROUTES`,
+  `FAILURE_ROUTES`, `AT_ONCE_ROUTES`, `WAITING_STAGES`, `AT_ONCE_STAGES`; every `failed`
+  waits; a reason none of them names asks at once and is logged
+  `strategy.receipt_reason_unclassified`; `other_connection`, a walk on a connection that is
+  not the step's identity's, waits and a step's run ignores it; `walk_busy` waits and counts
+  as a step that did not run; `card_pending`, a step refused while a card about the person
+  waits for the seller's answer, waits; `branch_not_live` waits, and the emitter's next reconcile
+  withdraws the directive); a second stop of the same unit, person and move for the same reason inside the
+  review window waits for the review (`StepReceipts.refused_before`); a `rule:<function>`
+  reason, or a written row a SQL rule cancelled, is reported naming the rule (a second
+  cancel by the same rule for the same unit, person and move inside the review window
+  waits for the review: `sql_refusals.cancelled_before`);
+  `would_have_executed` changes nothing; every outcome is counted in the weekly report
+  (`LearningReport.steps`). An executed invite sets the invitation timer unless the
+  invitation did (one pending timer per connection). The dossier shows each live
+  branch's `last_receipt` (with `row`, its journey row's fate). Nothing reads receipts
+  before the table exists.
+- **SQL rules** (`services.strategy.sql_rules.SQL_RULES`): every trigger and decision
+  function that holds, refuses or rewrites a write to the journey, the trigger queue or a
+  connection's stage, with what it does, its effect, whether it is a plain yes or no, and
+  its owner (not named yet). The legal set asks `sales_outreach.evaluate_dispatch_authority`
+  itself (`dispatch_authority.refused_sends`, `PlanContext.refused_sends`): a send it cancels
+  is never legal. A row a rule stops comes back to the planner as a `directive_report`
+  envelope naming the rule (`sql_refusals.report_row`, `refusal_of_error`,
+  `report_refusal`).
+- **Going live with a holdout** (`services.strategy.modes`, `holdout`, `draw`, `go_live`,
+  `live_report`, `trigger_routes`, `live_caps`; migration `20261130120600_strategy_planner_and_agent_framework.sql`):
+  - *Mode* (`modes.customer_mode`): off (no active scope), shadow (active, no directives),
+    live (active, directives). Off to shadow `ScopeSettingsService.start` (open units move to
+    the new scope), shadow to live `go_live.move_to_live` after `go_live.size_move`, live to
+    shadow `update(emits_directives=False)`, any to off `end`. The move is the only way to
+    live: `start` and `update` refuse `emits_directives` true on a scope that does not emit
+    yet (`ScopeSettingsError` `live_by_move_only`).
+  - *Holdout* (`holdout.Holdout`, `pool_company.arm`): 15% of a customer's companies
+    (`LIVE_CAPS.holdout_share`), drawn once per company from the customer's seed
+    (`sales.strategy_holdout_seed`), never changed (`trg_pool_company_arm`), drawn by the move
+    and for units entering after it. A holdout unit is never planned (not claimed, no
+    envelope, no directive, its reply left to the walk), nobody it holds is planned by another
+    unit, and its first touches are holdout attempts (`attempts.open_holdout_attempts`).
+  - *The draw* (`draw.draw`, `PlanWriter.check`): every candidate is checked, the accepted ones
+    get their probabilities (`1 - explore_share` to the first, the rest split), one is drawn
+    from a stored seed; `planning_run.draw_seed` / `arm`, `company_plan.arm` / `propensity`,
+    carried to the attempt. Only a live scheduled turn of a scope with `explores` explores.
+  - *The move* (`go_live`): sized first (the company research the units need, one request
+    each, against what the research API's active `company` policy admits for the customer
+    in a day, its `planner` cap when lower: `company_research_per_day`; refused past
+    `max_move_days`, or when no company policy is active, unless overridden); recent invitations get the invitation timer from
+    their own date; first reviews spread under `daily_plan_budget`; idempotent.
+  - *Reports* (`live_report`): `holdout_progress` (companies past their outcome window per
+    arm, against `strategy_setting.holdout_target_companies`, also in the weekly report) and
+    `assignment_ratios` (arms and explored turns against their configured values).
+  - *Triggers* (`trigger_routes.admit_trigger`, `sales.strategy_trigger_route`): what the walk
+    hands the intake once live, what the fact scanner already reads, what stays with the
+    executor. `TriggerAdmission.taken` says whether a unit's inbox holds the trigger's
+    envelope; a walk may leave the trigger to the planner only then.
+  - *A reply* (`reply_wake.hand_over_reply(session, ulc_id=, event_id=, now=)`, in the walk's
+    transaction): records the reply as the unit's review, due at once, keyed `event:<id>`
+    as the fact scan keys it, and answers `ReplyHandover.status`: `accepted` (a turn will
+    plan it), or `no_reply`, `no_unit`, `not_in_pool`, `not_live`, `holdout` (the walk
+    answers). A due review is planned by `planning_run.run_planning`; a live customer needs
+    the jobs in `go_live.LIVE_NEEDS_RUNNING` scheduled (`MoveSize.needs_running`).
+  - *A seller's connection* (`PersonHolds.of_connection(owner)`): while a plan works a
+    person (a branch or a directive) only the connection of the identity it works them
+    through is the plan's; another seller's connection to them stays that seller's. A person
+    no plan works yet: every seller's connection is the plan's.
 - **Standard's work and languages**: `services.strategy.standard_work.standard_state` says
   whether `standard` still works a connection (`in_flight`, `replied`, `done`,
   `not_standard`: 3 unanswered messages on a channel, 30 quiet days, a booked call or a
-  reply keeps it standard's). A directive supersedes `standard` (approval class
+  reply keeps it standard's). `UNANSWERED_MESSAGES_DONE` (3) is that switch point and the
+  one home of the number: the writer's `conversation.channel_switch_at` carries it, and a
+  host's conditions on "another channel is worth more" compare against it. A directive supersedes `standard` (approval class
   `supersede_standard`) only while it is `in_flight` or `replied`. `services.strategy.languages`
   reads a company's languages from its country (ISO alpha-2 or alpha-3); the plan check
   refuses an identity who speaks none of them when a colleague does (`language_mismatch`,
@@ -4205,15 +5252,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   (`email_unreachable`); the dossier shows each person's reach for the customer's sellers.
 
 - **Scope settings and scoring for the dashboard**: `services.strategy.scope_settings.ScopeSettingsService`
-  starts a customer's scope (shadow by default, one active per customer), updates only the
-  fields given (`ScopeSettings`), and ends it; refusals carry `code` `already_active`,
-  `no_active_scope` or `invalid_setting`. `services.strategy.scoring.pooled_prediction_skill`
+  starts a customer's scope (shadow by default, one active per customer; up to 5 people and
+  5 branches per company by default, `company_people_cap` and `max_branches_per_company`),
+  updates only the fields given (`ScopeSettings`), and ends it; refusals carry `code`
+  `already_active`, `no_active_scope` or `invalid_setting`.
+  `services.strategy.scoring.pooled_prediction_skill`
   scores each measure across customers and patterns. There is no skill gate before emission
   (2026-11-04): the strategy runs as a bet and is scored from production branches.
 - **Directive lifecycle rules** (review of 2026-11-05):
   - A plan branch with `continues_branch_id` on a committed live branch carries it on as it
-    is (`PlanWriter`): identity, person, dates, moves, channels, budget, ask, guidance and
-    predictions come from the live branch, so a replan keeps its directive. A change is a
+    is (`PlanWriter`): identity, person, dates, moves, channels, budget, ask, guidance,
+    predictions and the legal action it takes (`action_key`, whatever key the draft names)
+    come from the live branch, so a replan keeps its directive. A change is a
     new branch; its directive supersedes the old one, keeps the chain's
     `touches_counted_from` and waits for approval again when its class needs one. A
     directive re-created on a carried branch finds its predecessor through the branch
@@ -4237,6 +5287,161 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   - Reconcile takes the least recently reconciled companies first
     (`pool_company.last_reconciled_at`); branches only on open companies of active emitting
     scopes. A plan's next review is never sooner than the scope's review window.
+
+### Adding a play
+
+A play is data: a **pattern** (`sales.strategy_pattern`: what it is for, its moves and
+channels, what the planner reads) and a **catalog row** on it (`sales.strategy_action`:
+when a branch may open, approvals, limits, the outcome it aims at). Add both as learned
+changes through the proposal queue. No migration, no deploy, no simpl_outreach change: the
+planner reads every active pattern and its answer may name any of them. The seeded plays
+(`peer_reach`, `first_touch`, ...) came by migration before this path existed; add no
+more that way.
+
+**Who.** Only the queue's owner (`sales.strategy_setting.proposal_owner_id`) drafts and
+moves a change. `GET /api/v1/admin/strategy/proposals/owner` says who it is; `PUT` on the
+same path hands it over (with no owner yet, a platform owner or admin names one). Routes:
+simpl_api `api/v1/admin/strategy_proposals.py`, dashboard access (`require_admin`); the
+dashboard's service token names the acting person in `X-Operator-Email`. Every body
+carries a `reason`, journaled with the move.
+
+**Steps.**
+
+1. Draft the pattern: `POST /api/v1/admin/strategy/changes`.
+
+   ```json
+   {
+     "reason": "Sellers answer recent posts by hand; make it a play",
+     "content": {
+       "kind": "pattern",
+       "key": "recent_post_reply",
+       "description": "A first message that answers a post the person wrote in the last three weeks.",
+       "objective": "call",
+       "purpose": "sales",
+       "allowed_moves": ["invite", "message"],
+       "channels": ["linkedin"],
+       "touch_cost": 2,
+       "preconditions": "Nobody of the customer ever touched the person; they posted in the last 21 days.",
+       "evidence": "Not measured yet.",
+       "needs_support": true
+     }
+   }
+   ```
+
+2. Move it: `POST /api/v1/admin/strategy/changes/{change_id}/move` with
+   `{"to": "shadow", "reason": "..."}`, then `{"to": "active", "reason": "..."}`. Shadow
+   writes it inactive (the planner never sees it); active shows it to the planner. With
+   no active row on it, it is legal nowhere.
+3. Draft the row on it, with the same `POST /api/v1/admin/strategy/changes`:
+
+   ```json
+   {
+     "reason": "The play for recent_post_reply",
+     "content": {
+       "kind": "row",
+       "key": "recent_post_reply",
+       "action_type": "play",
+       "pattern_key": "recent_post_reply",
+       "description": "A first message answering the person's recent post.",
+       "when": {"all": [
+         {"key": "person.touched_ever", "op": "eq", "value": false},
+         {"key": "person.days_since_newest_own_post", "op": "lte", "value": 21}
+       ]},
+       "approval": "scope_classes",
+       "found_person_approval": "once_per_person",
+       "reversibility": "destructive",
+       "risk_tier": "medium",
+       "exclusion_group": null,
+       "touch_cost": 2,
+       "outcome_event": "call.scheduled",
+       "outcome_window_days": 30,
+       "cases": [
+         {"description": "untouched, posted 5 days ago",
+          "facts": {"person.touched_ever": false, "person.days_since_newest_own_post": 5},
+          "legal": true},
+         {"description": "already invited",
+          "facts": {"person.touched_ever": true, "person.days_since_newest_own_post": 5},
+          "legal": false}
+       ]
+     }
+   }
+   ```
+
+4. Move the row to shadow, read what it would have done
+   (`GET /api/v1/admin/strategy/changes/{change_id}`: its shadow report counts the stored
+   turns, companies and customers that would have listed it), then move it to active.
+   Going active runs the replay gate: the row's cases and every pinned turn must pass, or
+   the move is refused with `regression` and the failing cases.
+
+**Rules.**
+
+- Keys: a pattern's matches `^[a-z][a-z_]*$` (no digits), a row's `^[a-z][a-z0-9_]*$`.
+  Name the row like its pattern; the planner names the action `<row key>@<person ref>`.
+- The row's `when` decides only whether a branch may **open** on the person. A live
+  branch keeps its play for its identity whatever the condition says later (`legal_set`),
+  so write it for the moment of opening: a first-touch condition stays sound after the
+  first message.
+- A condition reads only facts in `services/strategy/fact_registry.py`. A row naming any
+  other (a misspelling included) is refused `invalid_content` ("no fact is called ..."),
+  at draft and again at every move (`fact_registry.unknown_facts`). Without that check it
+  would be legal nowhere, and cases written with the same name would pass the replay
+  gate. A new fact is code (the registry and its reader), not a change.
+- `cases`: at least one; include one where the play is not legal.
+- No row lifts the hard limits (`services/strategy/hard_limits.py`): never a person who
+  refused, one plan per person, the profile read before a first message, the caps, a day
+  between unanswered messages. `found_person_approval` is at least
+  `once_per_person`, or the change is refused `loosens_hard_limit`. How many messages may
+  go unanswered is the seeded message and email rows' condition: the first and four
+  follow-ups (LinkedIn and email together), then one 90 days after the last
+  (`20261202130000_strategy_follow_up_cadence.sql`). Their spacing and how many each
+  identity sends keep to its seller's cadence (`services/outreach/cadence.py`: the
+  minimum gap since its last message, widening with each unanswered one, and its run of
+  unanswered messages, from `outreach_prefs` and the ICP's `icp_overrides`). The plan
+  check refuses a committed branch whose step, not answering the person, opens before the
+  gap (`follow_up_too_soon`) or comes after the run (`follow_ups_run_spent`); the dossier
+  shows each identity's cadence (`IdentityView.follow_up_gap_days`, `follow_up_run`) and,
+  per connection, `unanswered` (read from the thread, `conversation_read.connection_threads`),
+  `follow_ups_left` (`SellerCadence.follow_ups_left`: the run less `unanswered`, the count
+  past which the check refuses; `None` for an identity outside the plan's) and
+  `next_follow_up_from`. The walk applies the same rule
+  (`min_gap_not_passed`, `unanswered_run_spent`), so a step the check let through is not
+  held there; one it holds anyway (a branch carried on from before) waits for the plan's
+  review (`step_receipts.WAITING_ROUTES`).
+- `exclusion_group`: leave it null on a play. Changing play on a person refuses nothing
+  (Nico, 2026-12-01): the play last opened on them is a fact the planner reads
+  (`person.last_play.*`), and no play row sets a group. A play that sets one is held by
+  it: while another play of the group is inside its outcome window on a person, it starts
+  on them only where a live branch already works them.
+- `needs_support`: leave it `true` for a new idea. Until the customer has 30 finished
+  branches on the pattern (`MIN_PATTERN_SUPPORT`), its branches wait for a thin-pattern
+  approval where the scope asks for one. Set `false` only for what the team already runs
+  outside the strategy, like `first_touch` (the standard first message). The scope's other
+  approval classes apply either way.
+- Activating a row wakes companies: those whose proposal it answers (`proposal_id`) at
+  once, then every open company whose stored facts match its condition, at most half of
+  each customer's `daily_plan_budget` a day. A broad condition wakes many.
+- Optional, and a simpl_outreach PR with a ledger seed: a planner prompt section shown
+  only when the play is legal (`situation.legal_plays.<pattern key>` in
+  `pipelines/strategy/agent_policy.yaml`), and writer fragments keyed on the directive's
+  pattern (`context.thread_and_channels_build.directive.pattern` in
+  `pipelines/outreach/agent_policy.yaml`). Without them the planner reads the pattern's
+  description and preconditions, and the writer uses the generic call and sales guidance.
+
+**Change or retire.** A row change with an existing key is the row's next version; going
+active retires the version before it. A pattern change with an existing key leaves the
+stored pattern alone in shadow and overwrites it when active. Moving a change to
+`retired` takes its row or pattern out: every branch on it stops at its next step, live
+ones included. A seeded play has no change to retire: draft one with its key, take it to
+active, then retire it.
+
+**Refusals** (`{"code", "message"}`): 400 `no_operator`; 403 `no_owner`, `not_owner`;
+404 `not_found`; 409 `invalid_content` (a row on a pattern that is not active, or whose
+condition names an unregistered fact),
+`loosens_hard_limit`, `not_allowed` (a move out of order), `regression`, `already_open`
+(another draft or shadow change on the same key).
+
+**Not done here.** A change never activates itself. The queue adds no fact and ships no
+prompt text: a `skill_text` change records the approval, and the prompt's repo ships it.
 
 ## Light moves: profile views, reactions, comments
 
@@ -7864,6 +9069,21 @@ hand-off the owner already carried out by hand.
   `lead_email` the invite went to. A receiver may not have that address among its own
   contacts, because `lead_contact` holds each address once per lead.
 
+`context_for_ulc(..., reconcile_receipts=True)` closes the bookings whose invite went out
+before it reads (`reconcile_delivered_bookings`).
+- **What closes:** an open `calendar_booking` objective, in any open state, with a
+  delivered `calendar.invite.sent` (`INVITE_RECEIPT`) on an action linked to it on the
+  owner's connection. A failed invite, an invite from the source's connection, another
+  receipt type or another capability leaves it open.
+- **Result:** `fulfilled`, with the owner's `fulfil` event citing the receipt
+  (`payload.by: receipt`, idempotency key `receipt-fulfil:<receipt id>`) and
+  `account.handoff.completed`. The source's pending `coordination_check_due` is closed
+  (`skipped_reason: objective_fulfilled`). Nobody is woken, since the receipt already woke
+  the source, and linked rows still queued are left to the walk.
+- **Dry run:** `simpl_outreach` passes `reconcile_receipts=not dry_run`, so a dry run
+  writes nothing and reads the objectives as they stand. `receipts_for_objective` rows
+  carry `action_ulc_id`, the connection the linked action was sent on.
+
 Hand-off events: `request` writes `account.handoff.initiated`, `redirect`
 `account.handoff.redirected` and an objective closing `fulfilled` (`fulfil`, or a booking
 observed by hand) `account.handoff.completed` (`HANDOFF_INITIATED` / `HANDOFF_REDIRECTED` /
@@ -8398,7 +9618,7 @@ The Reply Confidence gate decides, for every inbound lead reply, whether SimpL s
 
 Beside it, `journey_log.auto_send_draft_hash text NULL` is the draft a reply was queued with: when `auto_send_at` is set (by the insert, or by an update from NULL) the same trigger stamps it with `_reply_confidence_draft_hash(payload)`, the SHA-256 in hex of the JSON array `[payload.subject, payload.message]` (each `""` when missing); it keeps that value while the row stays queued, whatever a write puts in the column, and clears it with `auto_send_at`. Nothing else writes it, and no reader outside the send-time checks needs it.
 
-**The block is written only by its owners**: the stage that scored the reply (simpl-outreach) and the moves above, which the database makes. The same holds for `payload.authority`, the dispatch authority rule's stamp and the approval it records. `JourneyLogRepository.update_payload_field` and `update_payload_fields`, the field-level editors, refuse a field naming `reply_confidence` or `authority`, or a dotted path under either (`reply_confidence.withdrawn`), before reading the row, and a batch naming one writes none of its fields: `ValueError("payload_field_not_writable: payload.authority, payload.reply_confidence")`, naming the keys the edit named (`assert_payload_fields_writable` and `OWNED_PAYLOAD_KEYS`, exported from `simpl_core.repositories.outreach`). `admin_override_fields` takes named fields only (channel, message type, status, scheduled time, content, subject), none of them either key. `update_payload` merges what it is given; a sender that spreads the payload back leaves both keys out.
+**The block is written only by its owners**: the stage that scored the reply (simpl-outreach) and the moves above, which the database makes. The same holds for `payload.authority`, the dispatch authority rule's stamp and the approval it records, and for a lead reply's `payload.stance` (the stance's values and send decision, written by simpl-outreach when it saves the reply) and `payload.stance_audit` (the auditor's label, written by simpl-outreach's audit flow), which the stance's fit learns from. `JourneyLogRepository.update_payload_field` and `update_payload_fields`, the field-level editors, refuse a field naming `authority`, `reply_confidence`, `stance` or `stance_audit`, or a dotted path under one (`reply_confidence.withdrawn`), before reading the row, and a batch naming one writes none of its fields: `ValueError("payload_field_not_writable: payload.authority, payload.reply_confidence")`, naming the keys the edit named in alphabetical order (`assert_payload_fields_writable` and `OWNED_PAYLOAD_KEYS`, exported from `simpl_core.repositories.outreach`). `admin_override_fields` takes named fields only (channel, message type, status, scheduled time, content, subject), none of them an owned key. `update_payload` merges what it is given; a sender that spreads the payload back leaves the owned keys out.
 
 **The table** `sales_outreach.reply_confidence_settings`: one row per scope, written by simpl_dashboard as `service_role`; sellers cannot read or write it.
 
