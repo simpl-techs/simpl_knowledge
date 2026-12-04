@@ -5999,7 +5999,10 @@ more = await store.search_paginated("companies", vector, limit=50, filter={"coun
   reads every such row, so its cost grows with them and not with the rows asked. Past
   the bound the search raises `LanceUnindexedScanTooLargeError` and scans nothing: a
   `LanceIndexError` (an index too far behind its table), not a
-  `LanceUnindexedRowsError` (nothing the caller asked is refused). A column with no
+  `LanceUnindexedRowsError` (nothing the caller asked is refused). With
+  `LanceStoreConfig.past_max_unindexed="skip"` (0.8.653) it answers from the index
+  instead, as `skip` does, and logs `lance.unindexed_past_max_skipped` once per table
+  version: a query service that answers a table in bulk import keeps answering. A column with no
   index has every row outside it, so a table larger than the bound is searched there
   only with `use_index=False`, which asks for every row and is not held to the bound.
   A row counts as outside when an
