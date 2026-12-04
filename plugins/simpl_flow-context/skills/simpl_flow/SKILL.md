@@ -54,9 +54,10 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   or `{"scope_name": "all"}` for every company) indexes exactly that scope, on its own
   cursor; the **general run** (the defaults, and the 5-minute schedule, off until a
   scope is indexed) follows the crawl for the sites already in the ledger and indexes
-  what changed, adding none. Each site's markup (its elements with the text left out,
-  for substring searches) goes to `landing_markup:1` (no vectors, an NGRAM index on
-  `markup`, migration 107) when that dataset is configured; a markup change alone
+  what changed, adding none. Each site's markup (its elements with the text left out)
+  goes to `landing_markup:1` (no vectors, read by site; no substring index since simpl_core
+  0.8.659, compaction target 4,000 rows, migrations 107 and 223) when that dataset is
+  configured; a markup change alone
   rewrites only markup rows. Reads only the crawl's tables; bodies come from the
   crawl's bucket (`simpl-web-pages`) through the Doppler `WASABI_ACCESS_KEY` and
   `WASABI_SECRET_KEY` keys. The logic lives in simpl_core (`search.landing` on
