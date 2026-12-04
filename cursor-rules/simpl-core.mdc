@@ -2463,8 +2463,10 @@ merge companies or leads in your own code: no name or `ILIKE` lookup that picks 
 
 A consumer may refuse an answer (a guard on a fact about the row it got), never pick a row
 of its own: an answer of `several` or `unknown` stays unplaced, or goes back to a person.
-Name matching is a consumer's opt-in inside the service (`ConsumerPolicy.name_stages`),
-never a rule of the consumer's own.
+Every caller resolves through one process (decided 2026-12-03): every method and every name
+stage, under one switch board. A caller may choose stricter resolution at its call site
+(`ConsumerPolicy(accepts=...)`, a subset, with its reason in code); none does today. Name
+matching is never a rule of the consumer's own.
 
 `CompanyResolver` and `LeadResolver` are the service's hard-key stage
 (`stage.identifiers`). How they decide:
@@ -2632,15 +2634,14 @@ run.report()  # overall, by method, by segment: precision and recall with Wilson
   `replay_bounds`); `mechanisms_markdown` is the report. `resolve_examples(...,
   concurrency=n)` runs `n` batches at once, for stages that call a model; each answer's
   `confidence` is kept in its features.
-- **The judge and its check** (`resolution.judge_replay`): `judge_stages(profiles, cache,
-  judge=, check=, evidence=, cases=)` is the name stages, `JudgeStage`, then
-  `JudgeCheckStage`; `replay_judge(examples, stages, cache=, policy=, run_id=, now=)`
-  runs them in shadow and returns a `JudgeReplay`: the judge and the check each scored
-  alone, on every example and on those the stages before the judge left open
-  (`open_before_judge`), each model's answers on a company by confidence band
+- **The judge's replay** (`resolution.judge_replay`): `judge_stages(profiles, cache,
+  judge=, evidence=, cases=)` is the name stages, then `JudgeStage`;
+  `replay_judge(examples, stages, cache=, policy=, run_id=, now=)` runs them in shadow and
+  returns a `JudgeReplay`: the judge scored on every example and on those the stages
+  before it left open (`open_before_judge`), its answers on a company by confidence band
   (`confidence_bands`) and its verdicts (`verdict_counts`); `markdown(title=)` is the
-  report. No rule reads one model's answer through the other's: the gate and its rows are
-  gone (the check repeated 76 of the judge's 98 wrong picks). `WithoutTruth(source,
+  report. The judge's check (a second model asked the same question) is gone (2026-12-03):
+  it repeated 76 of the judge's 98 wrong picks. `WithoutTruth(source,
   truth_by_mention(examples))` is a candidate source with each example's true company and
   its group taken out: every company a model then names is a namesake.
   report. A twin of the true row (a row of its group among the mention's candidates,
@@ -2671,27 +2672,39 @@ placed = await service.place(mention, policy, session=session, source="crm_pull"
   `LeadIdentityClaim`, names, the document's companies, passages. `mention_id` is stable
   per (consumer, kind, `source_ref`).
 - An **answer** is a typed verdict: `is`, `part_of`, `absent`, `several`, `not_an_entity`,
-  `unknown`, with the method that reached it (`hard_key`, `stored_name`, `rule`, `scorer`,
-  `judge`, `research`) and the entity as `company:<id>` / `lead:<id>`. There is no human
+  `unknown`, with the method that reached it (`hard_key`, `stored_name`, `rule`, `judge`,
+  `research`) and the entity as `company:<id>` / `lead:<id>`. There is no human
   verdict.
 - `answer_from_outcome` reads today's outcomes: a hard-key match is `is` by `hard_key`
   (the lead resolver matches no name since 2026-11-19); the same person at another
   company than the one asked about is `is` with `scope = out`; `blocked` is `absent`;
   `ambiguous` is `unknown`.
-- A **consumer policy** (`ConsumerPolicy`) says which methods it accepts (always
-  `hard_key`; add `rule` to take the name rules' matches), whether a miss gets a
-  placeholder, and whether an out-of-scope `is` is linked or refused. Policies are versioned
-  in `resolution.policy`: `PolicyRepository.publish` adds the next version and makes it the
-  active one; a version never changes.
-- A **switch** (`off`, `shadow`, `on`) per mechanism and segment (`company/graphia`) lives in
-  `resolution.config`; a segment without its own row takes its nearest parent's, else
-  `off`. Only an `on` answer the policy accepts is applied; the others are kept on
-  `Resolution.answers`. `stage.identifiers` is always on.
+- A **consumer policy** (`ConsumerPolicy`) holds the caller's placement needs: whether a
+  miss gets a placeholder (`placeholder`), whether a request creates on the mention's own key
+  (`create`), whether an out-of-scope `is` is linked or refused, and roll-up. Its `accepts`
+  is every method by default (`policy.EVERY_METHOD`); a subset is a caller's stricter
+  resolution and must keep `hard_key`. `matches_names` (it accepts `rule` and `stored_name`)
+  turns the name stages on by default (`name_matching.with_name_stages`). A claim source's
+  policy is `claims.claim_policy(source, create=...)`, the same for every source. Published
+  exceptions are versioned in `resolution.policy`: `PolicyRepository.publish` adds the next
+  version and makes it the active one; a version never changes.
+- A **switch** (`off`, `shadow`, `on`) per mechanism and segment lives in
+  `resolution.config`. A segment without its own row takes its nearest parent's, up to
+  `default`, the one process every caller runs (`company/specific/inbound` ->
+  `company/specific` -> `company` -> `default`); with no row it is `off`, but for the name
+  stages under a policy that matches names. Expected rows: one per mechanism at `default`;
+  at a kind only where a mechanism is not validated for it; at a class only for a measured
+  failure; at a consumer only as a kill switch. **A switch that is not on says why**:
+  `SwitchRepository.move` raises `MissingReason` without `numbers["reason"]`, and the table
+  refuses it (`config_reason_unless_on`). `ResolutionService.resolve` reads the board itself
+  when its caller passes none. Only an `on` answer the policy accepts is applied; the others
+  are kept on `Resolution.answers`. `stage.identifiers` is always on.
 - `place` writes only what `CompanyPlacementService` / `LeadPlacementService` write today,
   and never creates for an out-of-scope `is` or beside an answer the policy does not
   accept: those come back `escalated`.
 - Requires migration `20261118120000_resolution_schema.sql` before anything reads policies or
-  switches.
+  switches; from 0.8.630 the root segment is `default` (`20261203_resolution_default_segment`,
+  then `20261203b_resolution_config_reason` once every service runs 0.8.630 or later).
 
 ### Links, the name index and the known path (entity resolution, build item 3)
 
@@ -2700,7 +2713,7 @@ The net of links lives in the row store; nothing here is in Postgres, and nothin
 ```python
 from simpl_core.services.dedup.resolution.links import Link, LinkKind, LinkOrigin, LinkStore
 from simpl_core.services.dedup.resolution.name_index import CompanyNameIndex
-from simpl_core.services.dedup.resolution.net import NetReader, NetStage
+from simpl_core.services.dedup.resolution.net import NetCandidates, NetReader
 from simpl_core.services.dedup.resolution.rollup import roll_up
 
 links, names = LinkStore(store), CompanyNameIndex(store)
@@ -2727,8 +2740,9 @@ ups = await roll_up(entities, RollUp.OWNER, links=links, at=date.today())
   owner as `part_of`; trusted `same` links move a path to the company kept, three steps at
   most; a weak link's far end is one more candidate; a name reaching more than
   `CROWDED_KEY` companies is not followed. `KnownPaths.independent(entity)` counts paths that
-  share no link or source; `contradicted` says trusted paths disagree. `NetStage` only gives
-  candidates.
+  share no link or source; `contradicted` says trusted paths disagree. The net is no stage:
+  `NetCandidates(CompanyCandidates(db), reader)` is where every worker lane's candidates
+  come from, so a name of a row merged away reaches the row kept.
 - **Roll-up** (`rollup`): `exact`, `owner`, `domestic_ultimate` (with a `CountryLookup` such
   as `registry_countries(db)`), `group`, over trusted `part_of` links that hold at the date;
   a company with several owners, a loop or `MAX_DEPTH` stops the walk. `ancestors` gives
@@ -2798,7 +2812,8 @@ resolutions = await run_stages(stages, mentions, switches=board, policy=policy,
 - `rule.unique_exact`: one company has the name, of the language's country or large, and
   no site the mention gives contradicts it; common words need a large row, a short name a
   large row our data holds well (0.95).
-- `rule.dominant_row`: our data holds one of several namesakes clearly more (0.9).
+- `rule.dominant_row`: our data holds one of several namesakes clearly more, and no site or
+  page the mention gives contradicts it (0.9).
 - Answers carry the method `rule` (a policy must accept it) and the rule in `reasons`;
   `rules.HOLDS_FOR_KEY` names the rules whose verdict holds for every mention of the name.
 - `class_segment` reads switches per name class (`company/<class>/<consumer>`):
@@ -2821,16 +2836,23 @@ resolutions = await run_stages(stages, mentions, switches=board, policy=policy,
   - `OwnSideStage(session)` (`stage.own_side`): a user's address `is` `user:<id>`
     (`EntityKind.USER`, an answer's entity only); another address on the customer's
     domains is `not_an_entity`. Both by `hard_key`; neither is ever a lead.
-  - `NameAtEmployerRule(people)` (`rule.name_employer`): a full name and the claim's
-    `company_id` link the one lead who worked there (`RegistryEmployerPeople(db)` for a
-    request, `IndexEmployerPeople(store)` for a worker); two are candidates.
-  - `PipelineMatchStage(session)` (`rule.pipeline_match`): the one lead the customer's
+  - `NameAtEmployerRule(people, facts, held=None)` (`rule.name_employer`): a full name
+    and the claim's `company_id` link the one lead who worked there
+    (`RegistryEmployerPeople(db)` for a request, `IndexEmployerPeople(store)` for a
+    worker); two are candidates.
+  - `PipelineMatchStage(session, held=None)` (`rule.pipeline_match`): the one lead the customer's
     seats work, by first and last name at that company or the work address's site
     (`resolution.pipeline_match.find_pipeline_lead`). A `call_attendee` or
     `calendar_guest` mention is a booking: a same-named lead the customer is in touch with
     and holds no address for is the person. A `calendar_guest` (simpl_api's calendar) is
     also searched at the companies of the address's own name, whatever site they have on
     file (`acme.it`: "Acme S.r.l."; `resolution.brand.label_agrees`).
+  - A claim's placeholder lead (origin `placeholder`) is never a person candidate: two
+    claims of one person would otherwise each find the other's stand-in.
+  - `held` (`people.HeldPeople`): the namesakes a rule weighed and left (two, or one with
+    nothing but the name), with what we hold of each (`person_evidence.HeldPerson`), for
+    the judge's person question; `company_stages(..., people=True)` shares one between
+    both rules and the judge.
 - `ResolutionService.verify` also calls a person `different` when the lead's stored
   LinkedIn profile is not the one the mention gives (`profiles_contradict`).
 
@@ -2894,18 +2916,28 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   judge's question; `run_ledger_agent(loader, resolver, db, agent_id=, inputs=)` runs a
   ledger agent of the judge's policy and keeps the call as an `agent_runs` row, and
   `policy_loader(db, resolver, config_version=)` opens that policy.
-- **The judge's check** (`resolution.judge_check`): the ledger agent
-  `entity_resolution_judge_check` (version 2 in version 4 of `entity_resolution_root`):
-  TypeSafe's Jev on OpenRouter's decision API, no fallback, asked the judge's own
-  question, picking one of `OPTIONS` (`C1`..`C8`, `none_of_them`, `not_a_company`,
-  `not_stated`) with the provider's probability of each, and a `relation`
-  (`same_company`, `part_of`). `LedgerCheck` / `CheckOnFirstQuestion` return a
-  `CheckReply` (`CheckFailed` when the answer carries no probability); `check_answer` maps
-  it to `is`, `part_of`, `absent`, `not_an_entity` or `unknown` on the candidates shown,
-  the probability as its confidence. `JudgeCheckStage` (`stage.judge_check`) asks the
-  check on every company mention with candidates, 8 calls at once, recorded and never
-  applied: it runs only in the judge's replay. No gate stands behind the judge: its
-  answer is a belief on the claim (`resolution.beliefs`), never a merge.
+- **A question on the mention's own facts**: a mention with no passage (a claim, known
+  by its site, page or email domain) is asked alone, never pooled with others of its name;
+  its answer carries `judge.ON_OWN_FACTS` (`on_own_facts(answer)`). It settles that mention
+  only: it reuses no case's decision and decides none, so a namesake elsewhere is never
+  settled by it, and `judged_links` writes its link with decision `None`. No gate stands
+  behind the judge: its answer is a belief on the claim (`resolution.beliefs`), never a
+  merge.
+- **A person question** (`resolution.person_judge.PersonJudge(model, held, db)`, passed to
+  `JudgeStage(..., people=)`): a lead mention the people rules left namesakes for is asked
+  on its own facts (`ON_OWN_FACTS`), with the person as the record gives them
+  (`JudgeLead`: the source, the address's domain and whether it is a mail provider's,
+  never the address; title, employer and its site, country) and each namesake (`P1`, `P2`
+  by lead id) with their title, place, the company we hold them at and `JudgePersonKeys`,
+  worked out in code (`person_keys`): LinkedIn compared and never shown, the role at the
+  employer on the record's day, `employer_now`, `title_agrees` and
+  `address_on_employer_site` (left out when there is nothing to compare), country,
+  `worked_by_customer`, `meeting_booked`. An `is` needs more than the name
+  (`person_judge.held_up`): a key that agrees, a title or a place on both sides, or a
+  company address with a namesake at the employer; `part_of` is no answer for a person. A
+  claim's `is` is asked twice, the namesakes reversed. It runs under `stage.judge` at the
+  lead's segment; a judged `is` is a belief on the claim, never a merge, and `absent`
+  leaves it open.
 - **Lanes** (`resolution.lanes`): a lane holds the `workpool` lease
   `lane_resource(shard)` and a `CaseStore(store, shards=n, shard=k)`, which writes only
   its shard (`cases.route` splits mentions by shard). It stages learned links with
@@ -2935,10 +2967,11 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   read below `pg_snapshot_xmin` (cursor in `resolution.relay_cursor`), for every
   consumer. Lanes and the relay stage changes; the compactor folds them.
 - **Measurement** (`resolution.measurement`, `resolution.audit`): labels in `er_resolution_labels`
-  by kind (`later_key`, `audit`, `revert`), never blended. `next_switch` moves a switch
-  `on` at a lower bound of 0.85 (150 later keys, or replay and audit both before that)
-  and back to `shadow` under 0.80; `off` never moves by itself. `move_switches` writes the
-  moves with their numbers. The audit samples decisions per stage (`audit_sample`) and
+  by kind (`later_key`, `audit`, `revert`), never blended. No reading moves a switch
+  (2026-12-03): a switch moves on a person's recorded reason, or on evidence of a wrong
+  answer (a merge undone, a fix plan the audit held), never on a count. `BAR_OFF` (0.80)
+  is the audit's bar. `measured()` leaves out the decisions of retired stages
+  (`fixer.RETIRED_STAGES`). The audit samples decisions per stage (`audit_sample`) and
   asks `entity_resolution_auditor` (GLM, another family than the judge).
   `summarize_day` and `DailySummaryRepository` write `resolution.daily_summary`;
   `ReadingRepository` keeps each mechanism's last reading per segment in
@@ -3055,26 +3088,18 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   folded link. Checked examples carry `name_key`, read by `of_name_keys`.
 - The registry relay copies lead merges and undos into the feed as well as company ones.
 
-### The scorer and the yield (entity resolution, build item 8)
+### Candidate facts and the yield (entity resolution, build item 8)
 
-- **Stage 5's facts** (`resolution.facts`): `candidate_facts(ctx)` gives each candidate a
+- **Candidate facts** (`resolution.facts`): `candidate_facts(ctx)` gives each candidate a
   vector named by `FEATURES` (`FACTS_VERSION`): exact name, how it was found, the name's
   class, country, followers, size, what our data holds, the document's own company, a
   shared site, its group. A stage puts them in `StageOutput.facts`; the worker keeps them on
-  the decision (`Decision.facts`, `facts_version`), so a new scorer re-scores the past.
-- **The scorer** (`resolution.scorer`): a logistic regression (`fit_logistic`, plain
-  Python) on the facts. `ScorerStage` runs after the rules and before the judge; without a
-  model it records the facts only. Three uses, three switches: `scorer.order` (the
-  judge's candidates in its order, cut to the judge's number), `scorer.drop` (candidates
-  under `drop_below` dropped), `stage.scorer` (a candidate alone over `settle_above` is
-  the answer, method `scorer`). `ScorerRepository` (`resolution.scorer_model`):
-  `save` makes the next version and puts every scorer switch that was on back to shadow;
-  `latest`.
-- **Training** (`resolution.scorer_training`): `training_rows` builds rows from checked
-  examples with the key hidden (`example_mention`), `train` fits on the `tune` split and
-  chooses the settling score (precision lower bound 0.85 over 30 settled) and the dropping
-  score (1% of true rows), `replay_scorer` replays on the `test` split's later half. The
-  measure step feeds the replay's lower bound to the settling switch.
+  the decision (`Decision.facts`, `facts_version`), read by the replays.
+- **The scorer is retired** (2026-12-03): it was never trained (`resolution.scorer_model`
+  held no row) and answered nothing in 5,260 runs. Its module, stage, switches
+  (`stage.scorer`, `scorer.order`, `scorer.drop`) and `Method.SCORER` are gone; a case
+  `stage.scorer` decided is stale (`fixer.RETIRED_STAGES`). Migration
+  `20261203c_resolution_scorer_model_drop` drops its empty table.
 - **The yield** (`resolution.yield_table`): each lane run adds per stage and segment
   (`<kind>/<name class>/<candidates band>/<consumer>`) how many mentions it saw, answered
   and settled (applied, not `unknown`), and its model calls (`resolution.stage_yield`).
@@ -3083,10 +3108,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The wider search (entity resolution, build item 9)
 
 - **When** (`resolution.wider.WiderSearchStage`): a company mention with no candidate after
-  the rules, or whose candidates all score under the scorer's `drop_below`, or whose case
-  the judge last answered `absent` or `unknown` with hints (`judge_hints`: `hint:<name>=`
-  reasons). Every other mention is passed over (`StageOutput.passed`, not counted as a run
-  in the yield). The sources run after the rules and before the scorer and the judge.
+  the rules, or whose case the judge last answered `absent` or `unknown` with hints
+  (`judge_hints`: `hint:<name>=` reasons). Every other mention is passed over
+  (`StageOutput.passed`, not counted as a run in the yield). The sources run after the
+  rules and before the judge.
 - **Four sources, each its own stage, switch and yield row** (`WIDER_STAGES`, all in
   `run.GATED`): `stage.wider.loose_keys` (`LooseKeys`: the name index on looser names, see
   `looser_names`; a looser name more than `PER_SOURCE` companies share is left out),
@@ -3151,8 +3176,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   and a pass a stage failed or waited on creates nothing. Only while the stage's switch is
   `on`, and only for a consumer whose policy creates
   (company-from-domain's requests, and every source in the worker's claims pass,
-  `claims.pass_policy`): `run_stages` skips a stage marked `creates` under any other
-  policy, and the fixer's dry run never runs one. A name never creates. A claim's mention
+  `claims.claim_policy(source, create=True)`): `run_stages` skips a stage marked
+  `creates` under any other policy, and the fixer's dry run never runs one. A name never creates. A claim's mention
   stands on its placeholder, whose key the claim's own ledger row holds: the stage makes
   that placeholder the real row (`resolve_or_create(stand_in=)`, origin
   `entity_resolution`), keeping its id, leads and connections (a blocklist's hold among
@@ -3163,11 +3188,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `create.made_real(resolution)` reads it and the settlement counts it `created`.
   `created_pairs` asks stage 8 about a created row beside each older row of its name only
   in a lane worker's run, not in the claims pass.
-- **Name stages by consumer** (`resolution.claims.NAME_STAGES`, 2026-11-23): a consumer that
-  matches by name runs by default only the name stages with a counterpart in its matching
-  before entity resolution; `rule.dominant_row` and `stage.stored_name` had none and act
-  only once switched on. `ConsumerPolicy.name_stages` carries the set (`None`: all of
-  `NAME_MATCHING`).
+- **Name stages**: every consumer runs every name stage (`NAME_MATCHING`) under the one
+  board; a stage is held back by its switch (with its reason), never by the consumer
+  (2026-12-03, replacing the per-consumer `NAME_STAGES` of 2026-11-23).
 - **One-way pointer** (`match.ONE_WAY_MERGE`, `stage.match.one_way`): a row with no site of
   its own, whose page another row's site declares, merges only once that switch is on;
   off, the pair stays `one_way`. A reconciler merge of an address-only placeholder into the
@@ -3182,15 +3205,16 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   rows of `sales.unresolved_company_claim` and `sales.unresolved_lead_claim` (oldest
   first, `CLAIMS_PER_PASS` of each) into mentions of their ledger `source`, the consumer
   (`inbound`, `crm_blocklist`, `conversation_processor`...), named by the claim's own name
-  or its placeholder's. Each consumer runs under its published policy, else
-  `claim_policy(source)` (`CLAIM_POLICIES`, from the plan's "Accepts": identifiers only
-  for a source with none).
+  or its placeholder's. Every source runs under `claim_policy(source, create=)`: every
+  method and every name stage, a placeholder for what it cannot place; the worker's pass
+  creates (`create=True`), a request only where its caller places so (2026-12-03,
+  replacing `CLAIM_POLICIES` and the pass's `pass_policy`).
 - **Settling** (`ClaimSettlement(door, holds=).settle(..., decisions=)`, on the caller's
   session; the caller commits, then settles the merges with the door). **Only a key
   merges; every other answer is a belief**: `is` on a key merges the placeholder into
   the row the key reaches through the merge door (a key lookup from the claim's own key,
-  journaled), or resolves a claim with no placeholder. A rule's, a stored name's, the
-  scorer's or the judge's `is` is recorded on the claim (`believed_company_id` /
+  journaled), or resolves a claim with no placeholder. A rule's, a stored name's or the
+  judge's `is` is recorded on the claim (`believed_company_id` /
   `believed_lead_id`, `believed_at`, `belief`: stage, method, confidence, decision id,
   evidence hash; migration `20261128_claim_beliefs`), counted `believed`: nothing is
   merged and a claim with no placeholder is not resolved, whatever a switch or a
@@ -3213,11 +3237,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   evidence are its mention's `Mention.excluded`: no stage's answer names one and none is
   a candidate (`stages.never_it`). `PendingClaims.believed()` reads the believed claims;
   a believed row gone from the registry ends its belief on the next read.
-- **The pass's policy** (`claims.pass_policy(policy)`): every source creates in the
-  worker's claims pass (stage 9, while `stage.create` is on); a source of
-  `BELIEVED_BY_NAME` (`crm_blocklist`) is also resolved by the name rules and the judge
-  there, as beliefs; its requests keep `claim_policy` (keys alone).
-  `crm.flow.blocklist_holds.BlocklistHolds(switches)` is the blocklist's `BeliefHolds`:
+- **The pass**: every source creates in the worker's claims pass (stage 9, while
+  `stage.create` is on) and every source is resolved by the name rules and the judge, as
+  beliefs. `crm.flow.blocklist_holds.BlocklistHolds(switches)` is the blocklist's
+  `BeliefHolds`:
   while a claim believes a row, the scope's seller gets a claimed placeholder connection
   on it at Not In Target (recorded as `held_out_connection_id`), unclaimed when the
   belief ends; a connection the customer's sellers already hold there is left as it is
@@ -3303,7 +3326,12 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   finds anything on the site), only once `stage.create.person_domain`
   (`CREATE_ON_PERSON_DOMAIN`) is `on` for the claim's segment; off, the claim is
   counted `domain_create_held`. A held outcome records no run, so the claim is read
-  again each night and a switch turned on acts on the next pass.
+  again each night and a switch turned on acts on the next pass. Before the switch, a
+  vendor makes no company: a person whose connection was opened as a vendor's pitch
+  (`BatchTriggerQueueRepository.leads_flagged(leads, VENDOR_PITCH_TRIGGER_KEY)`,
+  `vendor_sender`), or one nobody on the claim's customer's team ever wrote to, at their
+  address or their domain (`ConversationRepository.team_wrote_to`, `one_way_sender`);
+  both record a run.
 - **What is owed** (`resolution.owed`): `owed_report(db, now=)` counts the beliefs by
   consumer and age, the rungs each still owes and the oldest unpaid one, refutations,
   retirements, held-out rows and the merges by proof kind with their undos;
@@ -3348,7 +3376,7 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `settle` records it as tried once it is due, counted `unnamed` (`claims.UNNAMED`); a
   caller hands such a claim to `settle` with no resolution.
 - **No placeholder is a candidate** (`rules.CandidateCache`): a company of origin
-  `placeholder` is a claim's stand-in, no identity, so no rule, scorer or judge ever answers
+  `placeholder` is a claim's stand-in, no identity, so no rule or judge ever answers
   it, for any mention. `CompanyResolver` drops a placeholder for a real row holding the same
   key before it filters on the claim's name or place (a placeholder is named and placed
   after its claim), so a placeholder whose site a real company holds settles by key at
@@ -3385,16 +3413,17 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   builds the company and person name indexes from the whole registry, later runs read what
   changed since the cursor (`name_index`), and the sweep tombstones companies gone. The
   resolve run finds companies by name only through them.
-- **Callers resolve through the service, with no name matcher of their own.** Name matching
-  is a consumer's opt-in (`ConsumerPolicy.name_matching`; the name stages act by default
-  for it, a measured switch still winning: `name_matching.opted_in`). A request reads the
-  switch board on its own session (`switches.read_board(session)`). Moved so far: inbound
+- **Callers resolve through the service, with no name matcher of their own.** Every caller
+  runs the name stages (`ConsumerPolicy.matches_names`, true by default; a segment's switch
+  still wins: `name_matching.with_name_stages`). A request reads the switch board on its
+  own session (`switches.read_board(session)`), or lets `resolve` read it. Moved so far: inbound
   (`ingestion.company_placement.SignalCompanyPlacement`, also simpl_api's call linker),
   the conversation's named company (`ingestion.conversation_company`, consumer
   `conversation_processor`, the person's current roles as the mention's
   `document_companies`), email thread people (`email.thread_people`), inbound's lead
-  lookup by name, CRM pull and link (`crm.crm_entity_onboarding`: `CRM_POLICY`, hard keys
-  over the resolver's strict linking policy; a miss gets a real row on its own site or
+  lookup by name, CRM pull and link (`crm.crm_entity_onboarding`: `CRM_POLICY` accepts hard
+  keys only, stricter than the one process on purpose, over the resolver's strict linking
+  policy; a miss gets a real row on its own site or
   page with the CRM's origin, else a placeholder; several rows fitting raise
   `crm_company_unplaced`) and the CRM blocklist (`crm.flow.blocklist`). Placeholders go
   through `ResolutionService.place`, which also takes a company claim carrying only a
@@ -3440,20 +3469,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   question and reply live in `resolution.judge_question` (no row store: simpl-outreach has
   no pyarrow); `NameKind` and `Relation` in `resolution.vocabulary`; the lazy ledger judge
   in `judge_agent.JudgeOnFirstQuestion`.
-- **The old verdicts as cases** (`resolution.legacy`, worker-only: pyarrow through `cases`,
-  never imported by `resolution/__init__`; plan §15 before cutover, step 3):
-  `legacy_method(decided_by)` maps Graphia's `er_assignment.decided_by` (author_anchor,
-  strong_key, key:* → hard_key; teacher, nuextract, model:, recheck: → judge;
-  `er_service:<m>` → m; the rest → rule); `legacy_answer` gives one case's answer (one row:
-  `is` by the weakest method; several rows, or a row beside a held nil verdict: `several`; a
-  nil verdict alone: `absent`; nothing held: no decision, never `unknown`).
-  `import_legacy(...)` registers mentions as a live run does and decides each case at most
-  once at `stage.legacy@0`: a case another stage decided is kept, a legacy-decided one is
-  widened (batches commute, a re-run writes nothing), shards without a store are `skipped`.
-  `SettledClaims` pages the ledgers' resolved and merged claims; `claim_placement` puts each
-  on its row (hard_key for domain, LinkedIn and email keys). `LEGACY_VERSIONS`
-  (`stage.legacy` at 1), merged into the fixer's current versions, makes every non-key
-  import stale, so the fixer re-plans it.
+- **The old verdicts' import is retired** (2026-12-03; Graphia's entity resolution starts
+  from scratch): `resolution.legacy` and `stage.legacy` are gone, and a case a retired stage
+  decided (`fixer.RETIRED_STAGES`: `stage.legacy`, `stage.scorer`, `stage.net`) is stale
+  whatever its method, so the fixer re-plans it.
 - **The fixer re-plans by impact** (`recheck.by_impact`: most mentioned first, then longest
   decided, then case id), at most `STALE_PER_PASS` (twice `AUDIT_SAMPLE`: 80) stale cases per
   pass and shard; the rest wait, and a plan re-selected by version is capped the same way.
@@ -3461,9 +3480,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   grouped by consumer and each group resolved under its own policy (`revert.by_policy`).
   `apply` leaves out a mention rebuilt under a name whose case lives on another shard
   (`CaseStore.on_own_shard`, logged), rather than failing the plan on every pass.
-  `measurement.measured()` drops `stage.legacy` decisions, so the import gets no audit,
-  reading or switch. `PolicyRepository.active_all()`; `legacy.claim_row(row)` is the row a
-  claim stands on now.
+  `measurement.measured()` drops the retired stages' decisions, so they get no audit or
+  reading. `PolicyRepository.active_all()`; `claims.claim_row(row)` is the row a claim
+  stands on now.
 - **A name a person gave for their own company** (`Mention.own_company`: a form's typed
   company, the company a reply says it answers for): `rule.unique_exact` links the one
   company carrying it whatever its size, and `rule.document_company` also takes a document
