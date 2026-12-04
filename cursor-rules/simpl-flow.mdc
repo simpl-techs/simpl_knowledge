@@ -183,9 +183,12 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   has, which builds its next sections from at most 4M rows (a backlog takes a run per
   4M; the writer lease is held meanwhile, so an indexer commit waiting past its
   `lease_wait` defers its batch). An index a table does not have yet is created by a
-  manual run, `build_indexes` (with `datasets`), with memory for a first vector build's
-  training (`--job-variable memory=8Gi`); the health check reports it as unbuilt until
-  then. The deployment runs at 2 vCPUs and 4 GiB for the section builds.
+  manual run, `build_indexes` (with `datasets`); the health check reports it as unbuilt
+  until then. A run (2.5.467) maintains 4 datasets at once (`DATASETS_AT_ONCE`), active
+  versions first, then builds sections 2 at once (`BUILDS_AT_ONCE`), on 8 vCPUs and
+  32 GiB. A dataset whose writer holds its lease past a minute (`LEASE_WAIT`) is left
+  to the next run, logged as `search_index_maintenance.dataset_busy` and listed under
+  `busy` in the summary, not a failure.
 - The row store's serving and backup flows, each on its own `simpl-gce-pool` VM, every
   schedule shipped off:
   - `gcp_row_store_consolidation_flow` (03:00 UTC): rebuilds each due vector index as one
