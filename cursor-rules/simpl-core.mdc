@@ -2870,6 +2870,7 @@ merge companies or leads in your own code: no name or `ILIKE` lookup that picks 
 | You need | Call |
 |---|---|
 | which company or person a mention is | `ResolutionService.resolve([mention], policy, session=)` (query; the contract below) |
+| that, with what each request stage did | `ResolutionService.explain(mention, policy, session=)` (query: `Explained(resolution, steps)`) |
 | that, and a row when there is none | `ResolutionService.place(mention, policy, session=, source=)` (command) |
 | a company on an exact LinkedIn id | `CompanyByIdService().get_or_create(session, key, origin=)` |
 | a placeholder for a company or person nobody has yet | `CompanyPlacementService` / `LeadPlacementService` (`resolve_or_placeholder`) |
@@ -3391,14 +3392,32 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `ReadingRepository` keeps each mechanism's last reading per segment in
   `resolution.reading` (later-key and audit labels right and judged, lower bounds), which
   the Entity resolution tab shows beside the switch.
-- **Unknowns** (`resolution.unknowns`): `UnknownsReader(cases, describe=, sources=)` is
-  what the tab's Unknowns list and drawer read, through the graph explorer service.
-  `page(limit=)` lists the open cases whose last answer is `unknown`, most mentioned
-  first (`CaseStore.unknown`), with their names, consumers and customers;
-  `case(case_id)` gives every decision on one case, the companies they read described
-  (`registry_describer`) and the passages of its mentions, read again from their consumer
-  and pooled as the judge pools them. Before the cases exist (`CaseStore.stored()`) both
-  answer nothing. Nobody settles a case from it.
+- **Unknowns** (`resolution.unknowns`): `UnknownsReader(cases)` is what the tab's
+  Unknowns list reads, through the graph explorer service. `page(limit=)` lists the open
+  cases whose last answer is `unknown`, most mentioned first (`CaseStore.unknown`), with
+  their names, consumers and customers. Before the cases exist (`CaseStore.stored()`) it
+  answers nothing. Nobody settles a case from it.
+- **Passes** (`resolution.passes`, dataset `er_mention_passes`, sharded over `LANES`):
+  `resolve_in_lane(..., passes=MentionPasses(store, shards=, shard=))` records one row per
+  named mention per lane run (`MentionPass`): each stage's step (`PassStep`: ran, or why
+  not, `stages.Skip`; candidates before; the ones it found first; its answer, applied or
+  why not, `stages.NotApplied`; failed or waiting) and where the pass left it (the
+  applied answer, its stage, the decision it was recorded as or reused from).
+  `of_cases`, `of_mentions` read them back. The judge's answers carry the run that holds
+  them: `Answer.evidence` (`judge_run:<agent_runs.correlation_id>`), copied to the
+  decision's `read`.
+- **Case page** (`resolution.case_trace`, `resolution.case_search`, `resolution.run_now`),
+  read through the graph explorer service, writes nothing:
+  `CaseTraceReader(store, db, shards=, describe=, sources=MentionSources(by_consumer,
+  claims=ClaimMentions(db))).trace(case_id)` gives one case with every step it went
+  through (`CaseTrace`: decisions, passes, followed and learned links as they stand now,
+  `er_changes`, match questions and merges of the chosen entity, judge runs by
+  correlation, claim ledger rows, fixer plans, candidates described, passages), each
+  section capped with its total. `CaseSearch(store, db, shards=).find(query)` finds cases
+  by case, mention or decision id, entity ref or bare id, claim or article id,
+  `<consumer>:<source row>`, or name keys. `RunNow(store, db, shards=, sources=).run(
+  mention_id, now=)` rebuilds the mention from its consumer and runs the request path on
+  it now (`ResolutionService.explain`: the resolution and each request stage's step).
 - **Lanes**: `lanes.LANES` (8) is the shard count of every case, link and change dataset;
   every flow and reader uses it, since another count reads other datasets.
 - **Graphia's mentions** (`graphia.resolution_mentions.GraphiaMentionSource(reads,
