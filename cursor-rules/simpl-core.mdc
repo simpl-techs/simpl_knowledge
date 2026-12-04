@@ -7748,7 +7748,7 @@ groups = await searcher.run_hybrid_groups(dense, text, {"language": ["it"]}, lim
   scanner.
 - A `DatasetSpec` can declare `ngram_indexes` (string columns) for substring filters;
   `Dataset.scan(where=...)` takes a Lance SQL string such as
-  `"contains(markup, 'pricing')"` to use them, since Arrow expressions cannot express a
+  `"contains(body, 'pricing')"` to use them, since Arrow expressions cannot express a
   substring match. Indexes are not part of `spec_hash`, so adding one keeps the dataset
   version. An NGRAM index is a section index (0.8.159): `build_index(column)` builds it
   in sections of at most `NGRAM_SECTION_MAX_BYTES` (32 MiB on disk, about 1.5 GB to
@@ -7767,7 +7767,8 @@ service): one document per site (`h:{host}`), its pages' text
 chunked along each page's elements (1,200 to 1,800 characters: `CHUNK_SOFT_CHARS`,
 `CHUNK_HARD_CHARS`), its template (menu, footer) once, copies of a line or a chunk left
 out, every page with text kept however short. Its markup goes to its own dataset without
-vectors (`landing_markup_spec`, `landing_indexer(markup=...)`), one element per line: a
+vectors or a substring index (`landing_markup_spec`, `landing_indexer(markup=...)`; a
+site's markup is read by `host`), one element per line: a
 start tag with every attribute where the text is kept (e.g. `<input type="email"
 name="EMAIL">`), the whole source where it is not (scripts, CSS, SVG, hidden elements,
 comments; only embedded binary file bytes are cut). Markup rows share the text rows' keys
