@@ -1,0 +1,61 @@
+---
+description: "The loop every code change goes through around its pull request at simpl — `simpl-checks ready` before every push, then the PR's verdict and its `next`, a capped number of rounds, hand off at the cap."
+globs: "**/*"
+alwaysApply: true
+---
+
+
+# Change loop
+
+```text
+code ─► simpl-checks ready ─► push / PR ─► verdict ─► next
+  ▲                                                     │
+  └──────── fix the code, as either verdict says ◄──────┘
+```
+
+The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
+
+## Before every push
+
+- Run `simpl-checks ready` in the repository. It fetches the default branch and works on the working copy as it is, untracked files included: the checks CI runs that need no CI run, the other open PRs when the diff adds a migration or changes `pyproject.toml`, and the tests the change selects.
+- Push only when it answers `next: push` (exit 0). On `fix` (exit 1), fix what each card says and run it again. On exit 2 it could not run: say why, and push; the PR runs everything.
+- Never push to find out what CI says about something `ready` can tell. A PR round costs a full CI run, a local check seconds.
+- Tests that use the database fixture need Docker. Without it `ready` names them and leaves them to the PR. A failure with an open `main-broken` issue is marked as not yours: leave it.
+- Go over the simpl_knowledge rules for the areas you touched and improve the change where it falls short. The comments and docstrings next to the code you changed are part of the change: update or delete each one.
+- Draft PRs push freely: where CI skips drafts (simpl_core) they run no test, and the loop counts from the first push out of draft. Mark the PR ready (`gh pr ready`) once `ready` answers `push`.
+- Out of draft, CI may run only the tests your change reaches (simpl_core), the same selection `simpl-checks tests` runs; `main` runs everything after the merge.
+
+While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for the whole change, `simpl-checks tests --list` for what the change selects and why, `simpl-checks tests` to run them. Every command takes `--json`.
+
+## After the push: the verdict
+
+Lanes writes one verdict per head commit: the status `simpl/checks` and one comment on the PR. Read it with `simpl-checks pr [N] --json` (your own `gh` login), and do what `next` says:
+
+| `next` | Do |
+|---|---|
+| `fix` | fix locally until `ready` answers `push`, then push |
+| `wait_for_checks` | end your turn; a PR watcher (Auto-fix, `/steward`) wakes you when the checks finish. Never poll. If the PR has no checks run at all, check `gh pr view --json mergeable`: on `CONFLICTING` GitHub starts none, so merge the base branch, resolve, run `ready`, push |
+| `merge` | clean and green: merge if your person asked you to, else tell them it is ready |
+| `wait_for_approval` | stop: yellow, red or passed by an override, so a core member reviews and merges |
+| `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
+| `merged` | done |
+| `hand_off` | stop: write in the PR what you tried and what is left, and tell your person |
+
+## Rules
+
+- **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
+- **The stop condition is facts.** `simpl/checks` passing ends the loop. The model's notes in the comment are advice: act on the ones you agree with, never loop on them.
+- **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
+- **Any agent can pick up any PR.** Start from `simpl-checks pr N --json`: the same facts the author's agent had.
+
+## Hooks (Claude Code)
+
+The simpl-standards plugin runs `simpl-checks` at three moments. They guide; CI decides, and a hook's own error never stops you.
+
+- After an edit: new cards on the edited file come back to you.
+- Before `git push` to a PR out of draft, `gh pr create` without `--draft`, or `gh pr ready`: new findings, failing tests, or a diff never tested where Docker runs hold the command back once. The same diff goes through on the second try.
+- Before you hand back with uncommitted or unpushed work: the same, once per diff.
+
+## If `simpl-checks` is missing
+
+The plugin installs it at session start, in the background: a venv in `~/.simpl/simpl-checks`, linked into `~/.local/bin`, from `simpl-techs/simpl_devops` main. It needs Python 3.12 or later and a `gh` login. To install it now, run `bash <this skill's folder>/../../scripts/simpl-checks/install.sh`. Command reference: the simpl_devops README, section *`simpl-checks`: the checks before a push*.

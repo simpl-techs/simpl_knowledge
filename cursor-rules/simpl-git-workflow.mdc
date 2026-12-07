@@ -57,6 +57,15 @@ Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`
 - Every PR bumps the version (below); reviewers do not approve without it.
 - Agents: after a merge you ran (only when the user asked for it) succeeds, delete the PR's branches. Remote: GitHub deletes it on merge ("Automatically delete head branches" is on in every active repo); if it is still there, `git push origin --delete <head>`. Tracking ref: `git fetch --prune`. Local: `git branch -D <head>`, only if the branch is not checked out (here or in another worktree) and its tip equals the PR head (`gh pr view <n> --json headRefOid`); a checked-out branch stays, say so. Never delete `main`, `dev`, `staging` or release branches (e.g. the head of a `dev` → `main` PR). Do not use `gh pr merge --delete-branch`: it checks out the base branch when you are on the PR branch.
 
+## Migrations and seeds
+
+A migration number and a config-ledger seed version are taken once, across `main` and every open PR.
+
+- A new migration takes the next number free on `main`, on the PR's base branch and on every open PR (`gh pr list --json files`). Its rollback shares its number.
+- A seed (a migration that inserts into `agent_framework.config_versions`) takes the next ledger version free on the same three.
+- When another PR merges first with your number or version, renumber yours before merging.
+- `simpl-checks ready` and the PR's lanes post `migration-number-collision` and `seed-version-collision` when one is taken. Why: simpl-outreach#352 and #408 both used migrations 226 and 228 and ledger version v2.0.0.198, and each passed on its own.
+
 ## Agents: simpl_api deploys itself
 
 Every push to simpl_api `main` starts its Cloud Build trigger, which builds the image and deploys the Cloud Run service `simpl-api`. After a merge, Google does the release. The agent only watches it.
@@ -89,7 +98,9 @@ Raffaele's decision, 2026-11-06: people outside engineering may fix bugs and add
 - No match: before going further, ask once per task whether to open an issue, proposing title and team. Create it only on an explicit yes in the current turn, then treat it as the match. No or no answer: proceed without a ticket and do not ask again.
 - Linear unreachable: proceed without a ticket reference and say so in chat; never claim you commented.
 
-## Version bumps: every PR, PATCH by default
+## Versions
+
+Every PR bumps the version, PATCH by default.
 
 Applies to every versioned simpl repo (`pyproject.toml`, `package.json`) and to marketplace plugins (`plugin.json` + `marketplace.json`). SemVer `MAJOR.MINOR.PATCH`.
 
@@ -107,5 +118,7 @@ How: Poetry `poetry version patch|minor|major` (rewrites `pyproject.toml`) · np
 **Agents:**
 - Bump PATCH in the same change without being asked. Not twice: if the branch already bumped since `main` (`git diff main -- pyproject.toml`), leave it.
 - Never choose MINOR or MAJOR yourself. If the change might warrant one, bump PATCH and say so in chat: "bumped `0.6.23` → `0.6.24`; this could be MINOR because <reason>, tell me if you want `0.7.0`". The human decides and writes the justification.
+- Two PRs cut from the same `main` must not ship one version: if `main` already has yours, take the next free one (card `version-already-used`).
+- A repo whose `prefect.yaml` tags its image with the version moves the tag in the same PR (card `version-tag-mismatch`): otherwise a deploy from `main` pushes a new build under an old tag that other deployments run.
 
 **Plugins in this marketplace (everyone; CI checks the bump and that both versions match):** any change under `plugins/<name>/` (skills, commands, hooks, agents, manifests) MUST bump both `plugins/<name>/.claude-plugin/plugin.json` and its entry in `.claude-plugin/marketplace.json`. No exceptions, typo fixes included. Why: Claude Code caches plugins under `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`; with the same version `/plugin update` serves the stale copy and the edit never reaches anyone (this has bitten us several times). Plugins start at `0.1.0` and stay in `0.x.y` until a dedicated PR declares them stable.
