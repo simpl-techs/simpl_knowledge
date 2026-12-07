@@ -442,13 +442,13 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `resolution.config`, the order of their first runs in `docs/entity-resolution-cutover.md`:
   - `gcp_er_index_flow` (hourly at :05 UTC): the company and person name indexes brought
     up to date with the registry, at most 50 minutes a run, the next going on from there;
-  - `gcp_er_resolve_flow` (hourly at :35 UTC, `claims: true, graphia: false`): the
-    product's pending claims resolved and settled on their placeholders. The flow's
-    defaults (`claims=False`, `graphia=True`) run Graphia's units instead; that pass has
-    not run yet. `documents=True` adds one document pass for the articles the article bot
-    staged (`er.service_documents`), written to the articles only once
-    `apply.article_bot` is on (until then the links are kept and written by the first
-    pass after); it is not in the schedule;
+  - `gcp_er_resolve_flow` (hourly at :35 UTC, `claims: true, graphia: false,
+    documents: true`): the product's pending claims resolved and settled on their
+    placeholders, then one document pass (`er.service_documents`): the articles the
+    article bot left `NOT_LINKED` with a company read, read from `sales.article`, each
+    linked (`PROCESSED`) or closed (`NO_COMPANY_FOUND`). `apply.article_bot` is the
+    lane's kill switch: off, no document pass runs. The flow's defaults (`claims=False`,
+    `graphia=True`) run Graphia's units instead; that pass has not run yet;
   - `gcp_er_recheck_flow` (hourly at :50 UTC): the fixer, whose relay copies the service's
     merges into Graphia's feed; its measurement (`measure: true`) is run by hand only and
     moves no switch;
@@ -461,8 +461,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   default; the deployment passes it on since 2026-12-07) reads each article's company
   with the agent framework pipeline `article_company_reader` (ledger
   `article_analyzer_root`, seed 221, version 1 active since 2026-12-07), which keeps
-  it on `sales.article.company_mention`, links it as before, and stages each article left
-  unlinked or linked by anything but a key for entity resolution's document lane.
+  it on `sales.article.company_mention` and links it as before; an article left unlinked
+  with a company read is due in entity resolution's document lane, which reads it from
+  the article.
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
   entity resolution's name stages: checked examples from posts a Graphia variant read that
   tag a company (simpl_core `graphia.tag_examples`, row-store dataset
