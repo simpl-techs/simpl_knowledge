@@ -7021,7 +7021,9 @@ await posts.build_index("vector")            # sections of a declared vector or 
   version=)` (every source row of a key range: changed or new rows written, keys gone
   tombstoned), `copy_rows(rows, version=)` (rows by key, no tombstones),
   `copy_keys(keys, after=, upto=, version=, read=)` (keys only: new keys read and
-  written, keys gone tombstoned), then `flush()`. Rows hold the source's columns and
+  written, keys gone tombstoned), `copy_groups(rows, groups, column=, version=)` (every
+  source row of some groups, by an indexed column: rows the groups lost tombstoned; no
+  rows drop a group), then `flush()`. `stored_groups(column)` lists the groups stored. Rows hold the source's columns and
   `row_hash`; an unchanged row is never written. `version` is `read_version()` (the
   read's time, so a later read wins). `sales_datasets.TableCopier` drives it page by
   page with cursors.
@@ -8508,7 +8510,12 @@ await indexer.run_batch(batch_size=500, run_id=run_id)
   returns the table, or None for an earlier version). Every data column under its
   Postgres name; JSON as canonical text; an integer key zero-padded to 19 digits.
   `source_tables.SourceTable` / `LeadRowsTable` + `copy_of` declare a copy from its
-  columns alone. A copy may pair a change cursor with a walk. The query service serves
+  columns alone. A copy may pair a change cursor with a walk.
+  `website_technology` (0.8.667) copies `sales.website_technology` whole, every column,
+  key `host|technology`, served with owner `host`: a group walk
+  (`source_tables.GroupRowsTable`, `CopiedTable.group_column` / `groups_after` /
+  `groups_present`) reads whole hosts in the table's collation order and drops the rows
+  of a host deleted whole once a pass wraps (`CopyRun.walk["groups_gone"]`). The query service serves
   every copy (`search.served.SERVED`) by its version's spec.
   Those three can be seeded from their earlier version (0.8.633): `earlier_keys(datasets,
   table)` gives the source keys v1 holds (`CopiedTable.seed_column`), and
