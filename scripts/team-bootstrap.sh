@@ -16,7 +16,8 @@
 #   4. Copies the generated Cursor rules to ~/.cursor/rules/
 #   5. Installs global Cursor sessionStart → session-refresh (adapter + hooks.json merge + shared-hooks copy)
 #   6. Links org skills into ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md
-#   7. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
+#   7. Installs simpl-checks, the checks before a push (venv in ~/.simpl/simpl-checks, Python 3.12+)
+#   8. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
 #
 # Idempotent: re-run to align detected agents with the published cache.
 # Preserves personal skill directories and text outside managed markers.
@@ -207,9 +208,21 @@ if [ "$HAS_CODEX" = "true" ]; then
   echo
 fi
 
-# --- 5. AgentShield (optional, via npx) -----------------------------------
+# --- 5. simpl-checks: the checks before a push ----------------------------
+say "5. simpl-checks (the change-loop skill and the simpl-standards hooks run it)"
+SIMPL_CHECKS_INSTALL="$SCRIPT_ROOT/../plugins/simpl-standards/scripts/simpl-checks/install.sh"
+if [ "$DRY_RUN" = "true" ]; then
+  skip "   Dry run: would run $SIMPL_CHECKS_INSTALL"
+elif bash "$SIMPL_CHECKS_INSTALL"; then
+  ok "   simpl-checks ready; the plugin upgrades it in the background at session start"
+else
+  warn "   simpl-checks not installed (see above); the hooks stay silent and CI runs every check"
+fi
+echo
+
+# --- 6. AgentShield (optional, via npx) -----------------------------------
 if command -v npx >/dev/null 2>&1; then
-  say "5. AgentShield (security scanner)"
+  say "6. AgentShield (security scanner)"
   if ! npx --no-install ecc-agentshield --version >/dev/null 2>&1; then
     say "   Will be fetched on first use via: npx ecc-agentshield scan"
     ok "   No action needed — npx resolves on demand"
@@ -221,7 +234,7 @@ fi
 
 bash "$SCRIPT_ROOT/doctor.sh"
 
-# --- 6. Summary -----------------------------------------------------------
+# --- 7. Summary -----------------------------------------------------------
 say "Done"
 cat <<'EOF'
 

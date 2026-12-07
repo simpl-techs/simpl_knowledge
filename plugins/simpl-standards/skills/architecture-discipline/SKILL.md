@@ -59,10 +59,11 @@ This skill is **always-on**. It covers where code lives and how it composes. The
 - **An endpoint exposes a command or a query, not both.** One that reads, then writes conditionally, is two endpoints in disguise.
 - **Shared schemas/DTOs live in the shared layer;** endpoint-only request/response shapes can live with the endpoint. DTO coherence rules: `data-flow-discipline`.
 
-## Versioning and packaging
+## Versioning
 
 - **Internal git deps follow `main`.** Declare simpl-techs packages as `@ git+https://github.com/simpl-techs/<repo>.git@main`, never a tag or a sha (team decision 2026-10-12). The committed lockfile fixes the exact commit; moving it is a deliberate `poetry update <pkg>`, and its diff shows everything else that `main` brought along: read it before merging.
-- **Bump the version on every PR.** PATCH by default, new public surface included; MINOR only when the PR body justifies it; MAJOR only for breaking changes and only as a team decision. Full policy: `git-workflow` → *Version bumps*.
+- **Bump the version on every PR.** PATCH by default, new public surface included; MINOR only when the PR body justifies it; MAJOR only for breaking changes and only as a team decision. Full policy: `git-workflow` → *Versions*.
 - **Relock consumers in lock-step.** When a shared package changes what its consumers need, relock every consumer in the same rollout (`poetry update <pkg>`), so no service runs a commit that its dependencies have moved past.
+- **Merge core first, then move the lock.** A consumer change that imports a core name its locked commit lacks fails at import in its tests and its next deploy (card `core-pin-behind`): merge the core change, then `poetry update simpl-core` in the consumer.
 - **Commit lockfiles** for reproducible builds across environments.
 - **One packaging metadata convention per package.** Mixing styles in the same manifest causes drift.
