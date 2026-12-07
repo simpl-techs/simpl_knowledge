@@ -4650,12 +4650,14 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   stamped by the walk's persist step). `services.strategy.ask_guard.exchange_ask_allowed`
   says whether an exchange call may be asked of a connection's person now: none in 90 days,
   no opt-out, fewer than two refusals, over every connection of the customer to them.
-- **Planner run**: `services.strategy.planning_run.run_planning(db, planner, now=...)` claims
-  one due review at a time, right before its turn, and runs one planning turn on each
+- **Planner run**: `services.strategy.planning_run.run_planning(db, planner, now=...,
+  turns_at_once=TURNS_AT_ONCE)` plans up to `turns_at_once` (8) companies at the same time.
+  Each claims one due review at a time, right before its turn, and runs one planning turn on each
   (`services.strategy.planning_turn.run_turn`): a reply turn when the review was asked for
   one, woken by the unit's newest unanswered reply and answering every reply since the
   unit was last planned that no settled turn answered (`replies_to_answer`; the older ones
-  ride in `TurnTrigger.also_answers`), else a scheduled turn. A claim no turn came back to fails once its attempts are spent, and the health
+  ride in `TurnTrigger.also_answers`), else a scheduled turn. A review is claimed by one turn
+  at a time, so a company's turns never overlap. A claim no turn came back to fails once its attempts are spent, and the health
   check counts it overdue. The turn reads the company's
   `dossier.PlanningDossier`, asks the planner (the model, behind
   `services.strategy.turn_input.PlannerPort`, implemented in simpl-outreach), writes
