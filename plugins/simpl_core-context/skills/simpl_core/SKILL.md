@@ -4630,7 +4630,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **Jobs** for simpl_flow to deploy: `services.strategy.jobs.admit_offers`,
   `scan_facts`, `run_intake` (the planner's intake, below), `reconcile_directives`,
   `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert) and
-  `rank_proposals` (the proposal queue's ranks, below).
+  `rank_proposals` (the proposal queue's ranks, below). Run by hand, not scheduled:
+  `backfill_touched(db, customer_id=, limit=, now=)`, once per customer when its strategy is
+  switched on, in slices. Up to `limit` of the customer's units whose connections had a touch
+  or a reply in the last 30 days (`BACKFILL_LOOKBACK`), and that were never in its pool
+  (`PoolEntryService.touched_units`), enter it with `entered_by = 'backfill'`, most recent
+  activity first. Each gets its first review within the scope's `daily_plan_budget`.
 - **Scoring** (`services.strategy.scoring`, 0.8.357): `observe_outcomes` writes one
   `sales.strategy_outcome` row per person tried once the try's 30 days have passed, never
   earlier, whatever happened to the branch: `directive` (a strategy directive opened on the
