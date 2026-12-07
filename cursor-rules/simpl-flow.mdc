@@ -83,7 +83,7 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `row_store.dataset_configs` row; 197 adds version 2's for the column drops, which took
   nine site fields out of simpl_core's website facts `SITE_FIELDS`, and turns version 1
   off; 212 adds version 3 `maintained` and 213 makes it active, both applied: version 3
-  is active since 2026-11-30 09:11 UTC (README "Website facts version 3"); from 2.5.414 until 2.5.423
+  is active since 2026-11-30 09:11 UTC (README "Website facts version 3"), and 226 sets version 2 `off`; from 2.5.414 until 2.5.423
   the deployment named `website_facts:3` for the fill, and 2.5.423 removes it; a named `dataset` with no `row_store.dataset_configs` row is refused). Each run follows finished `website_signals` jobs
   (`scraping.extraction_jobs`) from where the last one stopped, and indexes until the
   queue is empty (at most 10 follow rounds a run). The follow pass starts at "now", so
