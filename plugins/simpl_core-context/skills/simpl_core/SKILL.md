@@ -3928,39 +3928,44 @@ A company named in a document (an article today) is a mention with its own text,
 the lanes after the request path answered what it could.
 
 - **The lane** (`resolution.documents`, `resolution.document_pass`): a consumer
-  (`DocumentMentions`: `consumer`, `mentions(refs)`, `passages(mentions)`) stages its rows in
-  the row store (`DocumentIntake(store, consumer).stage(refs, now=, run_id=)`, dataset
-  `er_document_intake_<consumer>`). `document_pass(source, db=, store=, shards=,
-  stages_for=, switches=, policy=, segment=, now=, run_id=, apply=)` reads past its cursor
-  (`intake_cursor`) and the rows held to run again (`DocumentRetry`, the row tried longest
-  ago first), resolves them with `resolve_lanes`, holds a row a stage waited or failed for
-  (up to `MAX_TRIES` passes, then lets it go with its last answer), lets go of one the
-  consumer no longer holds a mention on. `apply` (the consumer's applier) gets the finished
-  rows' resolutions before anything is held, let go or the cursor moves; the cursor moves
-  last, so a pass that stops reads the same rows again. `document_policy(consumer)`: every
-  method, no placeholder, a row created only under `stage.create`. A document's company
-  mention carries `Mention.from_document`: a generic name read in it is its own case.
+  (`DocumentMentions`: `consumer`, `due(limit=)`, `mentions(refs)`, `passages(mentions)`)
+  says which of its own rows wait for the lane (`DueRow(source_ref, written_at)`, the one
+  written longest ago first), read from those rows' own state: the lane keeps nothing per
+  document. `document_pass(source, db=, store=, shards=, stages_for=, switches=, policy=,
+  segment=, now=, run_id=, apply=)` reads the due rows, resolves them with
+  `resolve_lanes`, and hands `apply(resolutions, unread)` (the consumer's applier) the
+  finished rows' resolutions and the rows with no mention; the applier gives each its final
+  state, so it is due no more. A row a stage waited or failed for stays due and runs again
+  on the next pass, until `MAX_WAIT` (24 h) after its consumer wrote it: then it is handed
+  over with its last answer (`er.document_pass_gave_up`). A pass whose `apply` fails leaves
+  its rows due. `document_policy(consumer)`: every method, no placeholder, a row created
+  only under `stage.create`. A document's company mention carries
+  `Mention.from_document`: a generic name read in it is its own case.
   `EvidenceByConsumer({consumer: source})` gives the judge each consumer's passages behind
-  one source (a claim's consumer has none).
+  one source (a claim's consumer has none). `ConsumerMentions` (no `due`) is what a replay
+  over rows held in memory gives.
 - **Articles** (`resolution.article_mentions`, `ARTICLE_CONSUMER = "article_bot"`): the
   analyzer's read lives on `sales.article.company_mention` (`models.article.
-  ArticleCompanyMention`; migration `20261203d`, unapplied until the order below).
+  ArticleCompanyMention`; migration `20261203d`). `ArticleMentions(db).due(limit=)`: the
+  articles `NOT_LINKED` with a `company_mention`, by `updated_at` (partial index
+  `article_document_lane_due`, migration `20261207120000`: it holds only what waits).
   `ArticleMentions(db)` makes one mention per article: the name and the place, never the
   model's site (the name research rung finds the site), and one passage (title, summary, two
   windows of text around the name). `ReadArticles({ref: (row, read)})` holds articles and
   their reads in memory, for a replay that writes no read. An article whose read does not
   validate gives no mention (logged `er.article_mention_unreadable`). `ArticleScrapingStatus`
   lives in `models.article`.
-- **The article applier** (`resolution.article_links.ArticleLinks(db, store, switches=)`,
-  `ensure()`): `apply(resolutions, policy=, now=, run_id=)` links each article answered
-  `is` by a method the policy places (the document pass's `apply`); `follow(feed, cases,
+- **The article applier** (`resolution.article_links.ArticleLinks(db, switches=)`):
+  `apply(resolutions, unread, policy=)` links each article answered `is` by a method the
+  policy places (`NOT_LINKED` → `PROCESSED`) and closes every other one it is handed, the
+  `unread` ones included (`NOT_LINKED` → `NO_COMPANY_FOUND`, 31); `follow(feed, cases,
   policy=)` moves or clears links as cases change, `cases` read over every lane
-  (`CaseStore(store, shards=, shard=None)`). Each write is a compare-and-set on
-  `sales.article.company_id`; a link moves `NOT_LINKED` to `PROCESSED`, an unlink back.
-  Nothing is written while `apply.article_bot` is not `on`: `apply` counts `would_link` and
-  keeps each article's last link in the row store (`PENDING`,
-  `er_document_links_article_bot`), written by the first pass once it is on; the feed
-  waits at its cursor. A link is a belief with no marker column (D5).
+  (`CaseStore(store, shards=, shard=None)`): a link from `NO_COMPANY_FOUND` too, an unlink
+  to `NO_COMPANY_FOUND`. Each write is a compare-and-set on `sales.article.company_id`, so
+  an article linked meanwhile is left as it is (`moved`). `apply.article_bot` (segment
+  `company/article_bot`) is the lane's kill switch: while it is not `on`, `apply` counts
+  `would_link` / `would_close` and writes nothing, the feed waits at its cursor, and
+  simpl_flow runs no document pass. A link is a belief with no marker column (D5).
 - **The name research rung** (`resolution.name_research.NameResearchStage`,
   `stage.name_research`, off until switched on): one web search per case and 30-day window
   through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
