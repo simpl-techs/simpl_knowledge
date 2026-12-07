@@ -459,8 +459,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     `gcp_er_reading_replay_flow` (what the claims, unlinked articles read again and the
     site readings would settle, written nowhere).
 - The article bot (`gcp_article_an_flow`) with `use_agent_framework=True` (off by
-  default) reads each article's company with the agent framework pipeline
-  `article_company_reader` (ledger `article_analyzer_root`, seed 221, inert), which keeps
+  default; the deployment passes it on since 2026-12-07) reads each article's company
+  with the agent framework pipeline `article_company_reader` (ledger
+  `article_analyzer_root`, seed 221, version 1 active since 2026-12-07), which keeps
   it on `sales.article.company_mention`, links it as before, and stages each article left
   unlinked or linked by anything but a key for entity resolution's document lane.
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
