@@ -1,7 +1,7 @@
 ---
 name: simpl_ia
 description: |
-  Use this skill whenever the user asks about vector search, embeddings, reranking, chunking, Milvus/Qdrant stores, structured LLM clients, or code that imports `simpl_ia`. ALWAYS consult this skill before adding ad hoc embedding/search/LLM wrappers in simpl repos. Triggers on phrases like "vector search", "embed text", "Milvus", "chunk documents", "structured LLM output", "pydantic-ai agent".
+  Use this skill whenever the user asks about embeddings, reranking, chunking, structured LLM clients, the deprecated Milvus/Qdrant stores, or code that imports `simpl_ia`. Search over simpl's data is not here: it goes through simpl_seek (simpl_core `row_store.query`). ALWAYS consult this skill before adding ad hoc embedding/search/LLM wrappers in simpl repos. Triggers on phrases like "vector search", "embed text", "Milvus", "chunk documents", "structured LLM output", "pydantic-ai agent".
 ---
 
 # simpl_ia integration guide
@@ -12,6 +12,15 @@ description: |
 ## What this library is
 
 `simpl_ia` is the shared Python library for vector search, embedding providers, document chunking, vector-store adapters (Milvus, Qdrant), and optional structured LLM clients used across the simpl platform.
+
+**The vector stores are deprecated.** Search over simpl's data goes through the row store's
+query service, simpl_seek (simpl-techs/simpl_seek), through simpl_core's `row_store.query`
+contract. Qdrant is retired: nothing at simpl runs on it. Zilliz (Milvus) is left only under
+the agent memory plane (simpl_memory `MilvusVectorIndex`) and simpl_ops' file search, until
+they move. Constructing `MilvusStore`, `AsyncMilvusStore`, `QdrantStore` or
+`AsyncQdrantStore` (directly or through `create_vector_store`) raises a `DeprecationWarning`
+at the caller. The result types in `simpl_ia.core.vector_stores.base` (`SearchResult` and
+the rest) are not deprecated: the row store searches return them.
 
 Request accounting uses the coordinated tracker migration and library release.
 `simpl_ia` captures each model response; `simpl_core` binds agent/node/pipeline
@@ -907,6 +916,9 @@ It differs from `run` in what it refuses to do, not in what it resolves:
 
 ## Milvus: one hit per group, aliases, raw rows and filters
 
+Deprecated, kept for the agent memory plane and ops file search: build no new search on it
+(see *What this library is*).
+
 Both `MilvusStore` and `AsyncMilvusStore` (from `simpl_ia.core.vector_stores.milvus`):
 
 - **Filter dicts** (`filter=`): `{"f": v}` is `==`, `{"f": None}` is `IS NULL`, a list is
@@ -997,6 +1009,7 @@ for chunk in chunk_blocks(lines, soft=1200, hard=1800):
 
 ## Common pitfalls
 
+- **Don't** build a new search on `MilvusStore`, `AsyncMilvusStore`, the Qdrant stores or `create_vector_store`: they are deprecated. Search through simpl_seek (simpl_core `row_store.query`).
 - **Don't** `from simpl_ia import MilvusStore` in code paths that must stay pymilvus-free — first access loads pymilvus at import time.
 - **Don't** import `simpl_ia.inference.embedders` without the `[ml]` extra — lazy loaders raise `ImportError` with the install hint.
 - **Don't** import `simpl_ia.agents` without `[agents]` — it needs `pydantic-ai` and `simpl-tracker`.

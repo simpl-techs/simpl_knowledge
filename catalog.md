@@ -1,6 +1,6 @@
 # simpl internal libraries catalog
 
-Auto-generated at `2026-12-07T12:31:27.500Z`. Do not edit by hand: every library sync regenerates it, or run `node scripts/ci/generate-catalog.js`.
+Auto-generated at `2026-12-07T17:32:32.288Z`. Do not edit by hand: every library sync regenerates it, or run `node scripts/ci/generate-catalog.js`.
 
 Each entry summarizes an integration plugin (`*-context`). Install the plugin in Claude Code for the full SKILL. Until then, use this file to decide whether a library fits the current task.
 
@@ -54,7 +54,7 @@ Each entry summarizes an integration plugin (`*-context`). Install the plugin in
 
 - **Skill**: `simpl_ia`
 - **Summary**: simpl_ia integration guide
-- **When to use**: Use this skill whenever the user asks about vector search, embeddings, reranking, chunking, Milvus/Qdrant stores, structured LLM clients, or code that imports `simpl_ia`. ALWAYS consult this skill before adding ad hoc embedding/search/LLM wrappers in simpl repos. Triggers on phrases like "vector search", "embed text", "Milvus", "chunk documents", "structured LLM output", "pydantic-ai agent".
+- **When to use**: Use this skill whenever the user asks about embeddings, reranking, chunking, structured LLM clients, the deprecated Milvus/Qdrant stores, or code that imports `simpl_ia`. Search over simpl's data is not here: it goes through simpl_seek (simpl_core `row_store.query`). ALWAYS consult this skill before adding ad hoc embedding/search/LLM wrappers in simpl repos. Triggers on phrases like "vector search", "embed text", "Milvus", "chunk documents", "structured LLM output", "pydantic-ai agent".
 - **Install full context (Claude Code)**: `/plugin install simpl_ia-context@simpl`
 - **Skill path in cache**: `~/.simpl_knowledge/cache/plugins/simpl_ia-context/skills/`
 
