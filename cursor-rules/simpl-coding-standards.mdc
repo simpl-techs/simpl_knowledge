@@ -7,7 +7,7 @@ alwaysApply: true
 
 # simpl coding standards
 
-> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, where changes go straight to `main`.**
+> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, through a pull request.**
 
 This skill is the always-on hub: universal engineering principles plus a routing table to the deeper, scoped standards skills, which it points to and never duplicates.
 

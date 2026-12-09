@@ -7,7 +7,7 @@ alwaysApply: true
 
 # Doppler (org secrets)
 
-> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, where changes go straight to `main`.**
+> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, through a pull request.**
 
 One Doppler project per main repo: `simpl_api`, `simpl_ops`, `simpl_google_extension`, `simpl_flow`, `simpl_outreach`, `simpl_sales`, `simpl_dashboard`, `simpl_scraping`. Each has configs `dev`, `stg`, `prd`; local always uses `dev`. Shared keys come from Doppler. Generic helpers: `scripts/doppler/` in a `simpl_knowledge` clone (not `workspace/scripts/`).
 
