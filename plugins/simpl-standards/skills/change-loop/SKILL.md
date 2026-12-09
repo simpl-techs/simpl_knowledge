@@ -34,7 +34,7 @@ While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for 
 
 1. Read the PR with the app's PR status tool (`get_status`). If it lists another PR, bind this one (`bind_pr` with its URL).
 2. Turning Auto-fix on works only when the PR's repository is one of the session's folders. A session started in a workspace folder above the repositories, or in a worktree elsewhere, is not. Add the repository's checkout first: `request_directory` with its absolute path. Inside a workspace your person trusts, nobody is asked.
-3. `set_monitor` with `auto_fix: true` and the PR's URL. It works only on a PR your person's `gh` account opened.
+3. `set_monitor` with `auto_fix: true` and the PR's URL. It works only on a PR your person's `gh` account opened. `get_status` may still say the PR is not counted as this session's work, so Auto-fix can't be enabled; that is its cache from before step 2. Call `set_monitor` anyway.
 
 Only when the app still refuses, tell your person nothing will wake you, and why.
 
