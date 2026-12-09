@@ -5,7 +5,7 @@ description: What compute and cloud credits simpl has right now (startup credit 
 
 # Cloud resources and credits
 
-> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, where changes go straight to `main`.**
+> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, through a pull request.**
 
 The one place that says which compute we can use and who pays for it. Never call a service "free": say "covered by <program> until <date>" or "paid in cash", with the cost. A fact marked n.d. here is unknown: say so and ask Raff, do not guess.
 

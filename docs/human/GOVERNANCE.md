@@ -4,8 +4,9 @@
 
 ## `simpl-techs/simpl_knowledge`
 
-- **Push diretto su `main`, senza PR** (decisione del 2026-09-24, vale solo per questo repo): `main` non ha branch protection e anche i sync delle librerie pubblicano lì. Prima del push: bump della versione del plugin, `scripts/ci/validate-agent-infra.sh` e `node --test tests/*.test.js`. I controlli in CI (`Validate agent infra`, `Release Cursor rules`, AgentShield) girano dopo il push.
-- Le altre repo restano con PR e review (vedi `git-workflow`).
+- **Every change goes through a pull request**, as in every other repository (`git-workflow`). Decided 2026-12-09; it replaces the direct push to `main` decided 2026-09-24. A PR bumps the plugin version and passes `scripts/ci/validate-agent-infra.sh` and `node --test tests/*.test.js`; CI (`Validate agent infra`) runs them on the PR.
+- **Only the automated pushes land on `main` directly**: the library syncs (`sync-skill-to-marketplace`, with `SIMPL_KNOWLEDGE_PAT`; the `SKILL.md` was reviewed in the library's own PR) and the Cursor rules release (`Release Cursor rules`, with `GITHUB_TOKEN`).
+- **The ruleset on `main`** is the org's `main-via-pr`: one approval from team `core`, no force push, no deletion; the core members bypass, and so must the owner of `SIMPL_KNOWLEDGE_PAT` and GitHub Actions, or the automated pushes stop.
 - **CODEOWNERS**: vedi [.github/CODEOWNERS](../../.github/CODEOWNERS) (sostituisci team con il tuo `@simpl-techs/...`).
 
 ## Repo libreria (template)

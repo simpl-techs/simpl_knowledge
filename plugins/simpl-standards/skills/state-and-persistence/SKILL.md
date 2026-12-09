@@ -5,7 +5,7 @@ description: "simpl-wide rules for state machines, idempotency, database session
 
 # State and persistence discipline
 
-> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, where changes go straight to `main`.**
+> **Auto-distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, through a pull request.**
 
 This skill is always-on. It governs the runtime behavior of code that owns state or talks to slow IO.
 
