@@ -9488,6 +9488,14 @@ Approving it (`execute_pending_action_command`) writes `sales.icp_signal` throug
 - The agent's host (simpl_flow) and the approving host (simpl_api) need the `search` extra, the website facts check's reads (SELECT on `sales.website`, `sales.website_technology`, `scraping.technology_rule_versions` past RLS), and, for the agent's count, the query service's settings (`ROW_STORE_QUERY_URL`, `ROW_STORE_QUERY_TOKEN`: the count opens its own client, `open_seek`).
 - `db_read_user_icps` (the agent's tool) lists each ICP's signals: `signals` (newest 20: `title`, `kind` post / website / website_facts / article / sql, `enabled`, `in_words` for website facts) and `signals_total`. The seed that rides on every model turn carries `signals_total` only (`db_read_user_icps(ctx, signal_lists=False)`).
 
+## Trying prompt edits on a real walk (`walk_trial`)
+
+`sales_outreach.walk_trial` (`migrations/20261207180000_walk_trial.sql`) holds one trial per row: a real walk (`journey_log_id`) re-run with edited prompts (`prompt_edits`, `prompt_try`'s edit shape), writing nothing. The customer chat uses it to try a change on replies, whose decision only simpl-outreach runs (ENG-1388). The contract is `simpl_core.models.outreach.walk_trial`; the repository is `simpl_core.repositories.walk_trial.WalkTrialRepository`.
+
+- **Asking (simpl_api).** `request(key=request_key(scope, journey_log_id, edits), ...)` per walk (the same key returns the row it made first), then `PrefectService().run_deployment(WALK_TRIAL_DEPLOYMENT, parameters={WALK_TRIAL_IDS_PARAMETER: [ids]})`, then `read(ids)` until every row is `done` or `failed`.
+- **Running (simpl-outreach's `walk_trial` flow).** `claim(ids, now=...)` on a short session (`SKIP LOCKED`; a `running` row older than `RECLAIM_AFTER`, 30 min, is taken again, up to `MAX_ATTEMPTS`, 2, then failed), the walk outside any transaction, then `settle(id, now=..., result=WalkTrialResult)` or `settle(id, now=..., error=...)`. `done` and `failed` are terminal; `settle` refuses a row that is not `running` (`WalkTrialTransitionError`). Each text in a result is cut at `RESULT_TEXT_MAX_CHARS`.
+- Not the trigger queue: the dispatcher claims every trigger on a connection, so a trial row there would start a real walk.
+
 ## Regenerating a draft (asynchronous)
 
 A regenerate is an ordinary `seller_regenerate` row in `sales_outreach.batch_trigger_queue`; the outreach worker claims it like any other trigger (ranked first, with inbound replies) and nothing runs a walk in the request. The contract is `simpl_core.models.outreach.regenerate` (trigger type, `RegenerateScope`, trigger-data keys, `REGENERATE_RESULT_KEY`, `SUPERSEDE_REASON`, `REGENERATE_LATE_AFTER` = 15 min); the commands are `simpl_core.services.outreach.regenerate`, the query `simpl_core.services.outreach.regenerate_status`.
