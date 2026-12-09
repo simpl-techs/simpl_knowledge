@@ -5446,7 +5446,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     come from the live branch, so a replan keeps its directive. A change is a
     new branch; its directive supersedes the old one at once and keeps the chain's
     `touches_counted_from`. A directive re-created on a carried branch finds its
-    predecessor through the branch lineage and keeps the budget start.
+    predecessor through the branch lineage and keeps the budget start. A live branch past
+    its review date, or on an identity that no longer writes the customer's branches
+    (`PlanWriter.writing_identities`: lent to another customer, or no longer sending on
+    its own), is not carried: the draft's own values stand, its identity included, and
+    the write is a change, never kept as unchanged.
   - No directive waits for an approval (migration
     `20261207130000_strategy_no_directive_approvals.sql`): the emitter opens it as it writes
     it, and one whose connection cannot be claimed is written ended `cannot_follow`
