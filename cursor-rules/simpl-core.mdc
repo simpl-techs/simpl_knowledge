@@ -7299,6 +7299,19 @@ await posts.build_index("vector")            # sections of a declared vector or 
   `COMPACTION_BATCH_BYTES` (16 MiB) of rows at a time, and importing the row store
   caps Lance's read-ahead at `IO_BUFFER_BYTES` (128 MiB, `LANCE_DEFAULT_IO_BUFFER_SIZE`
   unless the process sets it). Each step logs `row_store.maintain_step` as it starts.
+- **Every written table is maintained and backed up by default**, with or without a
+  `row_store.dataset_configs` row. `RowStoreCatalog.unconfigured_tables(written_since=)`
+  lists the written tables no config row names (a shard counts as its version's; an `off`
+  row counts). simpl_flow's maintenance keeps those written in the last 8 days as found:
+  `found_dataset(store, table)` opens one under `spec_as_found` (its columns and indexes
+  read from the table), so `maintain` and `build_index` create or drop no index.
+  `AsFoundRefusedError` for a vector index, an index on several columns, another index
+  type, a column a spec refuses, or a table recorded outside the store's root: such a
+  table needs a kind in code. A found dataset is for maintenance only: never `ensure` it
+  (its `spec_hash` is not the writer's) and never commit to it. `backup.tables_to_snapshot`
+  (`unconfigured=True`) snapshots every one of them nightly. A new dataset therefore needs
+  no config row to be kept; it needs one, and a kind in code, for a vector index,
+  settings, a sweep or serving, and an `off` row stops both.
 - **A spec may declare columns the store computes itself** (`DatasetSpec(computed=...)`):
   `NarrowedVector("vector", 512)` is the row's vector cut to its first 512 components and
   re-normalised (column `vector_512`), `HasValue("company_id", "has_company")` whether a
