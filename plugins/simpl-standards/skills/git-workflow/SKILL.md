@@ -1,6 +1,6 @@
 ---
 name: git-workflow
-description: Our team's conventions for branches, commits, pull requests, and version bumps. ALWAYS consult before any git branch create/switch, commit, PR, or version change. Every PR bumps the version — PATCH by default, MINOR/MAJOR only with written justification. Agents must stay on the already-checked-out branch unless the user explicitly approves a new branch in the current turn. Also covers contributors (people outside engineering, team `contributors`), who always go through a PR, and the green/yellow/red risk lanes on their PRs. Also covers what an agent does after a simpl_api merge (Google deploys it; the agent only watches and never starts or retries a deploy).
+description: Our team's conventions for branches, commits, pull requests, and version bumps. ALWAYS consult before any git branch create/switch, commit, PR, or version change. Every PR bumps the version — PATCH by default, MINOR/MAJOR only with written justification — except in `simpl_core`, whose version is set after the merge. Agents must stay on the already-checked-out branch unless the user explicitly approves a new branch in the current turn. Also covers contributors (people outside engineering, team `contributors`), who always go through a PR, and the green/yellow/red risk lanes on their PRs. Also covers what an agent does after a simpl_api merge (Google deploys it; the agent only watches and never starts or retries a deploy).
 ---
 
 # Git workflow
@@ -52,7 +52,7 @@ Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`
 - Title = the squash-merge commit message. Squash merge only: no rebase-merge, no merge commit.
 - Body from `.github/pull_request_template.md`: What · Why (ticket or context) · How to test (steps a reviewer can run) · Agent context touched? (`.agent/SKILL.md` if the public API changed, `.agent/INTERNAL.md` if conventions changed).
 - Under ~400 lines gets same-day review; split bigger PRs.
-- Every PR bumps the version (below); reviewers do not approve without it.
+- Every PR bumps the version (below), except where the version is set after the merge; reviewers do not approve without it.
 - Agents: after a merge you ran (only when the user asked for it) succeeds, delete the PR's branches. Remote: GitHub deletes it on merge ("Automatically delete head branches" is on in every active repo); if it is still there, `git push origin --delete <head>`. Tracking ref: `git fetch --prune`. Local: `git branch -D <head>`, only if the branch is not checked out (here or in another worktree) and its tip equals the PR head (`gh pr view <n> --json headRefOid`); a checked-out branch stays, say so. Never delete `main`, `dev`, `staging` or release branches (e.g. the head of a `dev` → `main` PR). Do not use `gh pr merge --delete-branch`: it checks out the base branch when you are on the PR branch.
 
 ## Migrations and seeds
@@ -98,9 +98,17 @@ Raffaele's decision, 2026-11-06: people outside engineering may fix bugs and add
 
 ## Versions
 
-Every PR bumps the version, PATCH by default.
+Every PR bumps the version, PATCH by default, except in a repo whose version is set after the merge (below).
 
-Applies to every versioned simpl repo (`pyproject.toml`, `package.json`) and to marketplace plugins (`plugin.json` + `marketplace.json`). SemVer `MAJOR.MINOR.PATCH`.
+**Set after the merge: `simpl_core`** (since 2026-12-09; the list is simpl_devops `policy/<repo>.toml`, `version = "after_merge"`).
+- A PR there leaves `pyproject.toml`'s version and `__version__` alone.
+- After each merge, `.github/workflows/version.yml` commits one PATCH step on `main` itself.
+- A MINOR or MAJOR step is still set in the PR, with its sentence under `## Why`; the workflow keeps it.
+- A PATCH step in the PR gets the card `version-set-after-merge`: set the version back to the base's.
+- Why: every PR bumping made each merge to `main` conflict with every open PR on the version line. Each conflict cleared was a push that ran that PR's whole suite again and cancelled the run in flight.
+- More repos switch one at a time, by a simpl_devops PR (its README, "Versions after the merge").
+
+Applies to every other versioned simpl repo (`pyproject.toml`, `package.json`) and to marketplace plugins (`plugin.json` + `marketplace.json`). SemVer `MAJOR.MINOR.PATCH`.
 
 1. **Every PR bumps**, in the same PR as the change, docs-, test- and dependency-only included. No bump, no approval. The version counts merges, not features.
 2. **PATCH by default** (`0.6.1` → `0.6.2`): fix, refactor, new helper, option or public function, dependency update, docs, tests, a new or reworded rule inside an existing skill.
@@ -114,7 +122,7 @@ How: Poetry `poetry version patch|minor|major` (rewrites `pyproject.toml`) · np
 **Beta rewrites** (`MAJOR.MINOR.PATCH.N`, e.g. `simpl_outreach` `2.0.0.36` = beta 36 of the v2 rewrite): a repo mid-rewrite, not yet functional. Every PR bumps `N` only; the first three segments are frozen and the PATCH/MINOR/MAJOR levels do not apply. The fourth segment is deliberate: do not normalize it away or bump the third instead. Cut-over, when the team declares the rewrite functional, is its own PR: drop `N` and go to `2.0.1`, not `2.0.0` (PEP 440 sorts `2.0.0.36` above `2.0.0`).
 
 **Agents:**
-- Bump PATCH in the same change without being asked. Not twice: if the branch already bumped since `main` (`git diff main -- pyproject.toml`), leave it.
+- Bump PATCH in the same change without being asked, except where the version is set after the merge (`simpl_core`). Not twice: if the branch already bumped since `main` (`git diff main -- pyproject.toml`), leave it.
 - Never choose MINOR or MAJOR yourself. If the change might warrant one, bump PATCH and say so in chat: "bumped `0.6.23` → `0.6.24`; this could be MINOR because <reason>, tell me if you want `0.7.0`". The human decides and writes the justification.
 - Two PRs cut from the same `main` must not ship one version: if `main` already has yours, take the next free one (card `version-already-used`).
 - A repo whose `prefect.yaml` tags its image with the version moves the tag in the same PR (card `version-tag-mismatch`): otherwise a deploy from `main` pushes a new build under an old tag that other deployments run.
