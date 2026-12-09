@@ -36,7 +36,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 |---|---|
 | `fix` | fix locally until `ready` answers `push`, then push. `pr` says it before the verdict when a checks job other than the tests already failed (lint, findings): fix it now, while the tests still run; the push replaces the running checks |
 | `wait_for_checks` | end your turn; a PR watcher (Auto-fix, `/steward`) wakes you when the checks finish. Never poll. If the PR has no checks run at all, check `gh pr view --json mergeable`: on `CONFLICTING` GitHub starts none, so merge the base branch, resolve, run `ready`, push |
-| `merge` | clean and green: merge if your person asked you to (`gh pr merge --squash`; `--admin` only past the review), else tell them it is ready |
+| `merge` | clean and green: if your person asked you to merge, add the label `simpl-merge` (`gh pr edit <n> --add-label simpl-merge`) and lanes merges it; in a repository without lanes, `gh pr merge --squash` (`--admin` only past the review). Else tell them it is ready |
 | `wait_for_approval` | stop: yellow, red or passed by an override, so a core member reviews and merges |
 | `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
 | `merged` | done |
@@ -44,7 +44,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 
 ## Rules
 
-- **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
+- **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. Where lanes runs (the PR has a comment by `simpl-lanes[bot]`), a merge your person asked for is the label `simpl-merge`, added at once even while the checks run: lanes squash-merges the PR when the verdict on its head says `merge`, and never on red. No approval click and no `--admin` are needed. In a repository without lanes, `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
 - **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
 - **The stop condition is facts.** `simpl/checks` passing ends the loop. The model's notes in the comment are advice: act on the ones you agree with, never loop on them.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
