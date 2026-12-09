@@ -25,7 +25,10 @@ concurrency:
 
 jobs:
   propose-skill-update:
-    runs-on: ubuntu-latest
+    # SimpL's own spot VMs (n2d-standard-2, simpl_devops runners/): GitHub's hosted
+    # runners are refused while the organization's Actions billing is blocked.
+    # Back to GitHub's runners: ubuntu-latest.
+    runs-on: simpl-ci-2
     permissions:
       contents: write
       pull-requests: write
