@@ -1,0 +1,23 @@
+# Every pull request gets a verdict from its `Validate agent infra` run. A pull request
+# with the label `simpl-merge` is merged by lanes once its verdict says `merge`; a
+# contributor's waits for core (simpl_devops policy/simpl_knowledge.toml).
+name: lanes
+
+on:
+  pull_request_target:
+    # `labeled`: `simpl-merge` added after the checks went green acts at once.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  workflow_run:
+    workflows: [Validate agent infra]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  lanes:
+    uses: simpl-techs/simpl_devops/.github/workflows/pr-lanes.yml@main
+    with:
+      checks-workflow: validate-agent-infra.yml
+      # SimpL's own spot VMs (n2d-standard-2: the job only calls GitHub's API).
+      runs-on: simpl-ci-2
+    secrets: inherit

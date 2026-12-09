@@ -3,16 +3,8 @@
 name: Validate agent infra
 
 on:
+  # Every pull request: lanes' verdict reads this run, and waits while there is none.
   pull_request:
-    paths:
-      - "plugins/**"
-      - "scripts/**"
-      - "tests/**"
-      - "library-repo-template/.cursor/hooks.json"
-      - "scripts/install-cursor-global-hooks.sh"
-      - "scripts/ci/validate-agent-infra.sh"
-      - ".claude-plugin/marketplace.json"
-      - ".github/workflows/validate-agent-infra.yml"
   push:
     branches:
       - main
