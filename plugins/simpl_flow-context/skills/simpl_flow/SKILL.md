@@ -149,6 +149,18 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   maintained; the first run of each hour posts the rows left out to #data-lake
   (`announce_skipped_configs`, gated by `health_alert_due`), and every run returns them
   under `skipped`.
+  A table no row names (written by another repository: simpl_foundry's, a new dataset
+  before its row) is maintained too, as found, by the scheduled runs (2.5.512, simpl_core
+  0.8.743): each one the catalog shows written in the last 8 days
+  (`FOUND_WRITTEN_WITHIN`), after every configured dataset, with the columns and indexes
+  the table holds (`found_dataset`): compaction, segment merges, section builds and
+  cleanup, never an index created or dropped, and no progress check (no ledger). A table
+  simpl_core cannot keep that way (a vector index, an index on several columns, a URI
+  outside the store) is left out and posted with the rows left out ("datasets left
+  out"); a table that cannot be opened fails the run naming it. An `off` row leaves a
+  table out on purpose (migration 235: the retired kg_* versions 1 to 3 and
+  `graphia_extractions` v1). A run that names datasets maintains none as found. Kill
+  switch: the parameter `unconfigured: false` on the deployment, no deploy.
 - **Data lake alerts go to #data-lake** (posts, landing, companies and website facts
   index flows, maintenance, the query service evaluation, graphia v2 and the opportunity
   matcher; `services/run_health.py`,
@@ -239,7 +251,11 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   stored vector at its own width, as before.
   - `gcp_row_store_snapshot_flow` (02:00) and `gcp_row_store_snapshot_prune_flow`
     (06:00): the nightly backup into `ROW_STORE_BACKUP_URI`, each as its own service
-    account (simpl_core `docs/row-store-backup.md`).
+    account (simpl_core `docs/row-store-backup.md`). Both cover the `active` and
+    `maintained` rows and, from 2.5.512 (simpl_core 0.8.743), every written table no row
+    names; an `off` row leaves its table out (migration 235, applied before that deploy:
+    the retired kg_* tables, 32.4M rows). Kill switch: `unconfigured: false` on both
+    deployments (the rows only), no deploy.
   - `gcp_row_store_query_evaluation_flow` (weekly): every reader's cases on the query
     service against exact answers, per dataset and operation, gated every run; an
     operation under its gate alerts #data-lake and the run fails naming it. No load step
@@ -301,7 +317,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   educations, extras, languages, certifications, and seven company satellites),
   deployments `gcp_<kind>_copy`; a copy fills as `maintained` beside the active
   version until it is switched, and `sales_datasets_flow` leaves a kind whose active
-  version is a copy.
+  version is a copy. `scraping_pages` (migration 231, `gcp_scraping_pages_copy`) copies
+  `scraping.pages`, one row per page; every version of a page is in
+  `scraping_page_versions`, which simpl_scraping writes and this repo only maintains.
 - `gcp_sales_articles_fill` (hourly) fills every company's articles, any age, into
   `sales_articles` version 2 (migration 186; maintained, not active, not projected), as
   `gcp_sales_job_offers_fill` does the job offers.
@@ -314,10 +332,9 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   intake mode. Parameter `bounds`: `max_timers` (50) and `time_limit_seconds` (240);
   a run that reaches its time limit returns its counts with `deadline_reached`.
 - `gcp_strategy_learning` (Mondays 04:30 UTC) runs simpl_core's weekly learning
-  (`services.strategy.learning_report.run_learning`): attempts opened and closed, the
-  holdout's first touches included, predictions scored, estimates updated within their
-  bounds, lessons filed, and the week's report (holdout progress against its target
-  included). It returns the counts and the report; no model call.
+  (`services.strategy.learning_report.run_learning`): attempts opened and closed,
+  predictions scored, estimates updated within their bounds, lessons filed, and the week's
+  report. It returns the counts and the report; no model call.
 - `gcp_workpool_autoscaler_flow` (every five minutes; the schedule ships on, so it is deployed
   once the pool exists)
   is one tick (simpl_core's `workpool.autoscaler.tick_fleet`, one at a time under a lease)
@@ -454,9 +471,10 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     moves no switch;
   - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
     that arrived by itself, then the links compacted. No model;
-  - started by hand: `gcp_er_claims_dry_run_flow`, `gcp_er_documents_dry_run_flow` and
-    `gcp_er_reading_replay_flow` (what the claims, unlinked articles read again and the
-    site readings would settle, written nowhere).
+  - started by hand: `gcp_er_claims_dry_run_flow`, `gcp_er_documents_dry_run_flow`,
+    `gcp_er_places_dry_run_flow` and `gcp_er_reading_replay_flow` (what the claims,
+    unlinked articles read again, unexamined Google Maps listings and the site readings
+    would settle, written nowhere).
 - The article bot (`gcp_article_an_flow`) with `use_agent_framework=True` (off by
   default; the deployment passes it on since 2026-12-07) reads each article's company
   with the agent framework pipeline `article_company_reader` (ledger
