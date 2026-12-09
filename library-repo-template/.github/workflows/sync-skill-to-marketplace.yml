@@ -19,7 +19,10 @@ concurrency:
 
 jobs:
   sync:
-    runs-on: ubuntu-latest
+    # SimpL's own spot VMs (n2d-standard-2, simpl_devops runners/): GitHub's hosted
+    # runners are refused while the organization's Actions billing is blocked.
+    # Back to GitHub's runners: ubuntu-latest.
+    runs-on: simpl-ci-2
     permissions:
       contents: read
       pull-requests: read
@@ -45,6 +48,11 @@ jobs:
           repository: simpl-techs/simpl_knowledge
           path: marketplace
           token: ${{ secrets.SIMPL_KNOWLEDGE_PAT }}
+
+      # The sync rebuilds catalog.md with Node, which SimpL's runner image lacks.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Publish SKILL.md to simpl_knowledge main
         env:
