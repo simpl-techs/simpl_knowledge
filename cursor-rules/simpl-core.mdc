@@ -5455,7 +5455,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     its own), is not carried: the draft's own values stand, its identity included, and
     the write is a change, never kept as unchanged. The check reads a live branch on
     such an identity as waiting for this review (`LiveBranch.waiting`): the plan may
-    change its play or drop it with no change reason, whatever its step's window.
+    change its play or drop it with no change reason, whatever its step's window. So
+    does a live branch that writes only by email to a person no address or lookup
+    reaches any more (its address bounced after the branch was written): carried as it
+    is, the check refuses it (`email_unreachable`), so it must be free to change.
   - No directive waits for an approval (migration
     `20261207130000_strategy_no_directive_approvals.sql`): the emitter opens it as it writes
     it, and one whose connection cannot be claimed is written ended `cannot_follow`
