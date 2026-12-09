@@ -32,12 +32,20 @@ While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for 
 
 ## After the push: the verdict
 
+**Turn the PR watcher on yourself**, in the Claude app, right after `gh pr create` or your first push to a PR you drive. Never ask your person to click it on:
+
+1. Read the PR with the app's PR status tool (`get_status`). If it lists another PR, bind this one (`bind_pr` with its URL).
+2. Turning Auto-fix on works only when the PR's repository is one of the session's folders. A session started in a workspace folder above the repositories, or in a worktree elsewhere, is not. Add the repository's checkout first: `request_directory` with its absolute path. Inside a workspace your person trusts, nobody is asked.
+3. `set_monitor` with `auto_fix: true` and the PR's URL. It works only on a PR your person's `gh` account opened. `get_status` may still say the PR is not counted as this session's work, so Auto-fix can't be enabled; that is its cache from before step 2. Call `set_monitor` anyway.
+
+Only when the app still refuses, tell your person nothing will wake you, and why.
+
 Lanes writes one verdict per head commit: the status `simpl/checks` and one comment on the PR. Read it with `simpl-checks pr [N] --json` (your own `gh` login), and do what `next` says:
 
 | `next` | Do |
 |---|---|
 | `fix` | fix locally until `ready` answers `push`, then push. `pr` says it before the verdict when a checks job other than the tests already failed (lint, findings): fix it now, while the tests still run; the push replaces the running checks |
-| `wait_for_checks` | end your turn; never poll. Something wakes you only if a PR watcher is on: in the Claude app, Auto-fix (or `/steward`, which only your person starts) wakes you on a failed check, a merge conflict or a review comment, never on a green run or a merge. Before you end the turn, read the PR's Auto-fix switch (the app's PR status tool); when it is off, tell your person nothing will wake you, and ask them to turn it on or to tell you when the checks finish. If the PR has no checks run at all, check `gh pr view --json mergeable`: on `CONFLICTING` GitHub starts none, so merge the base branch, resolve, run `ready`, push |
+| `wait_for_checks` | end your turn; never poll. Something wakes you only if a PR watcher is on: in the Claude app, Auto-fix (or `/steward`, which only your person starts) wakes you on a failed check, a merge conflict or a review comment, never on a green run or a merge. Before you end the turn, read the PR's Auto-fix switch (`get_status`). When it is off, turn it on as above. Only if the app refuses, tell your person nothing will wake you, and ask them to tell you when the checks finish. If the PR has no checks run at all, check `gh pr view --json mergeable`: on `CONFLICTING` GitHub starts none, so merge the base branch, resolve, run `ready`, push |
 | `merge` | clean and green: if your person asked you to merge, add the label `simpl-merge` (`gh pr edit <n> --add-label simpl-merge`) and lanes merges it. Nothing wakes you when it does: name the steps that wait on the merge (a relock, a deploy) and tell your person you go on once they tell you it merged. In a repository without lanes, `gh pr merge --squash` (`--admin` only past the review). Else tell them it is ready |
 | `wait_for_approval` | stop: yellow, red or passed by an override, so a core member reviews and merges |
 | `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
