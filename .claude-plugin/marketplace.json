@@ -89,7 +89,7 @@
       "name": "simpl_core-context",
       "source": "./plugins/simpl_core-context",
       "description": "Integration context for simpl_core. Auto-synced from simpl-techs/simpl_core.",
-      "version": "1.0.397",
+      "version": "1.0.398",
       "keywords": [
         "simpl_core",
         "integration",
