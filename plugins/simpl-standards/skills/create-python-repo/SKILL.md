@@ -11,7 +11,7 @@ description: >-
 
 # create-python-repo
 
-> **Distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, where changes go straight to `main`.**
+> **Distributed via simpl_knowledge. Edit it in `simpl-techs/simpl_knowledge`, through a pull request.**
 
 ## What this covers
 
