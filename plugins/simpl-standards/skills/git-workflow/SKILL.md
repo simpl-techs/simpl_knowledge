@@ -1,6 +1,6 @@
 ---
 name: git-workflow
-description: Our team's conventions for branches, commits, pull requests, and version bumps. ALWAYS consult before any git branch create/switch, commit, PR, or version change. Every PR bumps the version — PATCH by default, MINOR/MAJOR only with written justification — except in `simpl_core`, whose version is set after the merge. Agents must stay on the already-checked-out branch unless the user explicitly approves a new branch in the current turn. Also covers contributors (people outside engineering, team `contributors`), who always go through a PR, and the green/yellow/red risk lanes on their PRs. Also covers what an agent does after a simpl_api merge (Google deploys it; the agent only watches and never starts or retries a deploy).
+description: Our team's conventions for branches, commits, pull requests, and version bumps. ALWAYS consult before any git branch create/switch, commit, PR, or version change. The version counts merges and is set after the merge by automation, not by the PR; a repo not switched yet still bumps PATCH in every PR, and `simpl-checks ready` says which applies. MINOR/MAJOR only with written justification. Agents must stay on the already-checked-out branch unless the user explicitly approves a new branch in the current turn. Also covers contributors (people outside engineering, team `contributors`), who always go through a PR, and the green/yellow/red risk lanes on their PRs. Also covers what an agent does after a simpl_api merge (Google deploys it; the agent only watches and never starts or retries a deploy).
 ---
 
 # Git workflow
@@ -52,7 +52,7 @@ Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`
 - Title = the squash-merge commit message. Squash merge only: no rebase-merge, no merge commit.
 - Body from `.github/pull_request_template.md`: What · Why (ticket or context) · How to test (steps a reviewer can run) · Agent context touched? (`.agent/SKILL.md` if the public API changed, `.agent/INTERNAL.md` if conventions changed).
 - Under ~400 lines gets same-day review; split bigger PRs.
-- Every PR bumps the version (below), except where the version is set after the merge; reviewers do not approve without it.
+- The version follows `## Versions` below: left alone where it is set after the merge, bumped where the repo is not switched yet.
 - Agents: after a merge you ran (only when the user asked for it) succeeds, delete the PR's branches. Remote: GitHub deletes it on merge ("Automatically delete head branches" is on in every active repo); if it is still there, `git push origin --delete <head>`. Tracking ref: `git fetch --prune`. Local: `git branch -D <head>`, only if the branch is not checked out (here or in another worktree) and its tip equals the PR head (`gh pr view <n> --json headRefOid`); a checked-out branch stays, say so. Never delete `main`, `dev`, `staging` or release branches (e.g. the head of a `dev` → `main` PR). Do not use `gh pr merge --delete-branch`: it checks out the base branch when you are on the PR branch.
 
 ## Migrations and seeds
@@ -98,33 +98,32 @@ Raffaele's decision, 2026-11-06: people outside engineering may fix bugs and add
 
 ## Versions
 
-Every PR bumps the version, PATCH by default, except in a repo whose version is set after the merge (below).
+**The version counts merges to `main`, and automation sets it after each merge, never the PR.** Every repo works this way once it is switched; the switch goes repo by repo since 2026-12-09.
 
-**Set after the merge: `simpl_core`** (since 2026-12-09; the list is simpl_devops `policy/<repo>.toml`, `version = "after_merge"`).
-- A PR there leaves `pyproject.toml`'s version and `__version__` alone.
-- After each merge, `.github/workflows/version.yml` commits one PATCH step on `main` itself.
-- A MINOR or MAJOR step is still set in the PR, with its sentence under `## Why`; the workflow keeps it.
-- A PATCH step in the PR gets the card `version-set-after-merge`: set the version back to the base's.
-- Why: every PR bumping made each merge to `main` conflict with every open PR on the version line. Each conflict cleared was a push that ran that PR's whole suite again and cancelled the run in flight.
-- More repos switch one at a time, by a simpl_devops PR (its README, "Versions after the merge").
+- **A switched repo:** leave every place the version lives alone: `pyproject.toml` and `__version__`, `package.json`, `prefect.yaml` image tags, plugin manifests. After each merge, the repo's `.github/workflows/version.yml` takes one PATCH step on `main` and moves all of them together. Two merges give two steps.
+- **MINOR and MAJOR are still set in the PR** (rules below), with the sentence under `## Why`; the step keeps a version the merge moved.
+- **Which repos are switched:** simpl_devops `policy/<repo>.toml` (`version = "after_merge"`), and nowhere else. Do not keep a list. `simpl-checks ready` tells you for the repo you are in:
+  - `version-set-after-merge`: switched, and your PR took a PATCH step: set the version back to the base's.
+  - `version-already-used`: not switched yet: bump as below, to a version no other open PR has.
+- **Deploys** take their version from `main` after the step: deploy from `main` once the `chore(version): …` commit is there, so a Prefect image gets the new tag. A deploy-on-push repo (simpl_api, the Vercel apps) skips the step commit, so the build that serves is the merge commit's, labelled with the previous version: check a deploy by its commit, not by its version.
+- **Why:** with a bump in every PR, each merge to `main` changed the version line every open PR had changed too. Each one then conflicted, and clearing that conflict was a push that ran the PR's whole suite again and cancelled the run in flight.
 
-Applies to every other versioned simpl repo (`pyproject.toml`, `package.json`) and to marketplace plugins (`plugin.json` + `marketplace.json`). SemVer `MAJOR.MINOR.PATCH`.
+SemVer `MAJOR.MINOR.PATCH`, for every versioned simpl repo (`pyproject.toml`, `package.json`) and marketplace plugin (`plugin.json` + `marketplace.json`):
 
-1. **Every PR bumps**, in the same PR as the change, docs-, test- and dependency-only included. No bump, no approval. The version counts merges, not features.
+1. **PATCH counts merges**, docs-, test- and dependency-only included: set after the merge in a switched repo, bumped in the same PR elsewhere (no bump, no approval there).
 2. **PATCH by default** (`0.6.1` → `0.6.2`): fix, refactor, new helper, option or public function, dependency update, docs, tests, a new or reworded rule inside an existing skill.
 3. **PATCH does not roll over**: `0.6.23` → `0.6.24`. A high patch number is never a reason for MINOR.
 4. **MINOR needs one sentence under `## Why`** in the PR; without it the reviewer asks for PATCH. Only for changes bigger than a normal PR: a new subsystem or module family, a new integration or pipeline, a substantial public-surface restructure, a whole new skill, command or hook in a plugin, a milestone the team wants to mark. In `0.x.y`, breaking changes are MINOR too.
 5. **MAJOR is a team decision**, meaningful only from `1.0.0`, justified under `## Why` like MINOR: a breaking public surface (renamed or removed export, changed contract), `!` in the PR title, `BREAKING CHANGE:` footer on the merge commit. Promotion to `1.0.0` is its own PR with team sign-off.
 6. **Unsure → PATCH.** Under-bumping costs nothing (the version still changes, caches still invalidate, the next PR can go MINOR); over-bumping burns version space and makes history lie about how big changes were.
 
-How: Poetry `poetry version patch|minor|major` (rewrites `pyproject.toml`) · npm `npm version patch --no-git-tag-version` or edit `version` · plugins: see below. Two PRs bumped from the same base: take the higher and add one PATCH.
+How, in a repo not switched yet: Poetry `poetry version patch|minor|major` (rewrites `pyproject.toml`) · npm `npm version patch --no-git-tag-version` or edit `version` · plugins: see below. Two PRs bumped from the same base: take the higher and add one PATCH.
 
-**Beta rewrites** (`MAJOR.MINOR.PATCH.N`, e.g. `simpl_outreach` `2.0.0.36` = beta 36 of the v2 rewrite): a repo mid-rewrite, not yet functional. Every PR bumps `N` only; the first three segments are frozen and the PATCH/MINOR/MAJOR levels do not apply. The fourth segment is deliberate: do not normalize it away or bump the third instead. Cut-over, when the team declares the rewrite functional, is its own PR: drop `N` and go to `2.0.1`, not `2.0.0` (PEP 440 sorts `2.0.0.36` above `2.0.0`).
+**Beta rewrites** (`MAJOR.MINOR.PATCH.N`, e.g. `simpl_outreach` `2.0.0.36` = beta 36 of the v2 rewrite): a repo mid-rewrite, not yet functional. Each merge steps `N` only; the first three segments are frozen and the PATCH/MINOR/MAJOR levels do not apply. The fourth segment is deliberate: do not normalize it away or step the third instead. Cut-over, when the team declares the rewrite functional, is its own PR: drop `N` and go to `2.0.1`, not `2.0.0` (PEP 440 sorts `2.0.0.36` above `2.0.0`).
 
 **Agents:**
-- Bump PATCH in the same change without being asked, except where the version is set after the merge (`simpl_core`). Not twice: if the branch already bumped since `main` (`git diff main -- pyproject.toml`), leave it.
-- Never choose MINOR or MAJOR yourself. If the change might warrant one, bump PATCH and say so in chat: "bumped `0.6.23` → `0.6.24`; this could be MINOR because <reason>, tell me if you want `0.7.0`". The human decides and writes the justification.
-- Two PRs cut from the same `main` must not ship one version: if `main` already has yours, take the next free one (card `version-already-used`).
-- A repo whose `prefect.yaml` tags its image with the version moves the tag in the same PR (card `version-tag-mismatch`): otherwise a deploy from `main` pushes a new build under an old tag that other deployments run.
+- Do what `simpl-checks ready` says about the version. In a switched repo, never touch it for a PATCH. In a repo not switched yet, bump PATCH in the same change without being asked, once: if the branch already bumped since `main` (`git diff main -- pyproject.toml`), leave it.
+- Never choose MINOR or MAJOR yourself. If the change might warrant one, say so in chat: "this could be MINOR because <reason>, tell me if you want `0.7.0`". The human decides and writes the justification.
+- In a repo not switched yet: two PRs cut from the same `main` must not ship one version (card `version-already-used`), and a `prefect.yaml` image tag moves with the version in the same PR (card `version-tag-mismatch`). In a switched repo the step moves the tag.
 
-**Plugins in this marketplace (everyone; CI checks the bump and that both versions match):** any change under `plugins/<name>/` (skills, commands, hooks, agents, manifests) MUST bump both `plugins/<name>/.claude-plugin/plugin.json` and its entry in `.claude-plugin/marketplace.json`. No exceptions, typo fixes included. Why: Claude Code caches plugins under `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`; with the same version `/plugin update` serves the stale copy and the edit never reaches anyone (this has bitten us several times). Plugins start at `0.1.0` and stay in `0.x.y` until a dedicated PR declares them stable.
+**Plugins in this marketplace (everyone, until simpl_knowledge is switched; CI checks the bump and that both versions match):** any change under `plugins/<name>/` (skills, commands, hooks, agents, manifests) MUST bump both `plugins/<name>/.claude-plugin/plugin.json` and its entry in `.claude-plugin/marketplace.json`. No exceptions, typo fixes included. Why: Claude Code caches plugins under `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`; with the same version `/plugin update` serves the stale copy and the edit never reaches anyone (this has bitten us several times). Plugins start at `0.1.0` and stay in `0.x.y` until a dedicated PR declares them stable.
