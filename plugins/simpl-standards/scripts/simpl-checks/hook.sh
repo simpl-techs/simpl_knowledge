@@ -3,7 +3,7 @@
 # passes its answer back. Best effort: without the tool, or on its error, the agent goes
 # on (exit 0); CI runs every check again.
 set -u
-event="${1:?usage: hook.sh post-edit|pre-push|stop}"
+event="${1:?usage: hook.sh post-edit|pre-push|post-bash|stop}"
 bin="$(command -v simpl-checks 2>/dev/null || true)"
 [ -n "$bin" ] || bin="${SIMPL_CHECKS_HOME:-$HOME/.simpl/simpl-checks}/bin/simpl-checks"
 [ -x "$bin" ] || exit 0
