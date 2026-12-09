@@ -4904,10 +4904,19 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `ResearchSpec(lead_id=..., seat_user_id=...)` under the `person` policy, the seat being
   `ProfileReads.reading_seat`: of the customer's identities connected with the person, the
   one connected most recently that is one of the customer's seats (`ProfileReads.seats`:
-  active, its own or lent by an open loan, its extension seen within
+  active, one of the customer's identities (below), its extension seen within
   `EXTENSION_ACTIVE_FOR`, a day, whether or not its messages go out on their own); none
   when no such seat is left, and the read goes to the provider. People searches go on the
   seat `ProfileReads.search_seat` picks (above).
+- **Whose identities plan**: `CompanyReads.identities_of` (turn value
+  `customer.identities`): the identities lent to the customer by an open loan, and its own
+  users but those on an open loan to another customer. A lent identity plans for the
+  customer it is lent to and never for the one that owns it, shadow or live, whatever
+  either one's walk version; once the loan ends it plans for its owner again. Every
+  planning read goes through it: the dossier's identities, `PlanContext.identities`, the
+  first-plan budget's seats, profile reads and searches. A connection a lent identity
+  holds for its owner (a thread from before the loan, or on another ICP) still works for
+  the owner (`work_customer_of`); the owner's dossier shows it unlisted (`other`).
 - **Who writes a branch**: only an identity whose messages go out on their own
   (`sales_domain.outreach_prefs.sends_on_its_own`: `active_automation` on and
   `auto_approval.enabled` true; `CompanyReads.senders`, the turn value
@@ -4916,9 +4925,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   (`agent_framework.pinned_walk_users()`): a seat lent by an unpinned customer never carries
   the plan's directives. `PlanContext.identities` holds only those, so the legal
   set offers no play to another identity and the check refuses a branch on one
-  (`identity_not_available`). The dossier still lists every active identity, flagged
-  (`IdentityView.sends_on_its_own`): a thread it wrote keeps its ref, and its extension
-  still reads and searches.
+  (`identity_not_available`). The dossier lists every active identity of the customer,
+  flagged (`IdentityView.sends_on_its_own`): a thread it wrote keeps its ref, and its
+  extension still reads and searches.
   It follows the child read: it
   lands when the read is `ready` (recording the read it landed on in `osint_child_id`,
   followed or not), ends unavailable when the read ends otherwise or passes
