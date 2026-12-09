@@ -17,7 +17,8 @@ The same loop for every agent and every person driving one. The checks give fact
 
 ## Before every push
 
-- Run `simpl-checks ready` in the repository. It fetches the default branch and works on the working copy as it is, untracked files included: the checks CI runs that need no CI run, the other open PRs when the diff adds a migration or changes `pyproject.toml`, and the tests the change selects.
+- Run `simpl-checks ready` in the repository. It fetches the default branch and works on the working copy as it is, untracked files included: the checks CI runs that need no CI run, ruff on the lines you added (CI's `lint` job), the other open PRs when the diff adds a migration or changes `pyproject.toml`, and the tests the change selects.
+- Run the tests through `simpl-checks tests` or `ready`, not pytest by hand: the hooks know only the runs it records. If its pytest cannot load the repository's packages, point it at the right one (`--pytest`, `SIMPL_CHECKS_PYTEST`).
 - Push only when it answers `next: push` (exit 0). On `fix` (exit 1), fix what each card says and run it again. On exit 2 it could not run: say why, and push; the PR runs everything.
 - Never push to find out what CI says about something `ready` can tell. A PR round costs a full CI run, a local check seconds.
 - Tests that use the database fixture need Docker. Without it `ready` names them and leaves them to the PR. A failure with an open `main-broken` issue is marked as not yours: leave it.
@@ -33,9 +34,9 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 
 | `next` | Do |
 |---|---|
-| `fix` | fix locally until `ready` answers `push`, then push |
+| `fix` | fix locally until `ready` answers `push`, then push. `pr` says it before the verdict when a checks job other than the tests already failed (lint, findings): fix it now, while the tests still run; the push replaces the running checks |
 | `wait_for_checks` | end your turn; a PR watcher (Auto-fix, `/steward`) wakes you when the checks finish. Never poll. If the PR has no checks run at all, check `gh pr view --json mergeable`: on `CONFLICTING` GitHub starts none, so merge the base branch, resolve, run `ready`, push |
-| `merge` | clean and green: merge if your person asked you to, else tell them it is ready |
+| `merge` | clean and green: merge if your person asked you to (`gh pr merge --squash`), else tell them it is ready |
 | `wait_for_approval` | stop: yellow, red or passed by an override, so a core member reviews and merges |
 | `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
 | `merged` | done |
@@ -43,6 +44,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 
 ## Rules
 
+- **Merge only on `merge`.** Never merge while `next` says anything else, and never past the checks or a review (`--admin`, a bypass): a passing local run does not replace them. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
 - **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
 - **The stop condition is facts.** `simpl/checks` passing ends the loop. The model's notes in the comment are advice: act on the ones you agree with, never loop on them.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
@@ -53,7 +55,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 The simpl-standards plugin runs `simpl-checks` at three moments. They guide; CI decides, and a hook's own error never stops you.
 
 - After an edit: new cards on the edited file come back to you.
-- Before `git push` to a PR out of draft, `gh pr create` without `--draft`, or `gh pr ready`: new findings, failing tests, or a diff never tested where Docker runs hold the command back once. The same diff goes through on the second try.
+- Before `git push` to a PR out of draft, `gh pr create` without `--draft`, or `gh pr ready`: new findings, failing tests, or a diff never tested where Docker runs hold the command back once. Do what it asks first. The same diff goes through on the second try: use that only when you cannot (Docker down, a check that cannot run here), and say why in the PR.
 - Before you hand back with uncommitted or unpushed work: the same, once per diff.
 
 ## If `simpl-checks` is missing
