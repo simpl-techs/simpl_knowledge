@@ -1,5 +1,5 @@
 ---
-description: "The loop every code change goes through around its pull request at simpl — `simpl-checks ready` before every push, then the PR's verdict and its `next`, a capped number of rounds, hand off at the cap."
+description: "The loop every code change goes through around its pull request at simpl — `simpl-checks ready` before every push, a review by a fresh agent for yellow and red changes (`simpl-checks review`), then th"
 globs: "**/*"
 alwaysApply: true
 ---
@@ -8,9 +8,9 @@ alwaysApply: true
 # Change loop
 
 ```text
-code ─► simpl-checks ready ─► push / PR ─► verdict ─► next
-  ▲                                                     │
-  └──────── fix the code, as either verdict says ◄──────┘
+code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─► verdict ─► next
+  ▲                                                                       │
+  └──────────── fix the code, as the checks, the reviewer or the verdict say ◄┘
 ```
 
 The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
@@ -29,6 +29,27 @@ The same loop for every agent and every person driving one. The checks give fact
 - A change that needs a newer internal package (simpl-core, simpl-ia, simpl-orm, simpl-tracker, …) moves its pin first, `poetry update <package> --lock`, before the PR leaves draft: a lock change tests the whole suite, in CI, and moving it after the first run tests it twice. Locally `ready` and the hooks leave that run to CI and run only what the rest of the change selects. `ready`'s `pin-behind` card says when an import you added is missing at the locked commit, and a note says what each moved pin brings: its pull requests and the migrations to apply in production before the change deploys. Write those migrations in the PR body.
 - `poetry.lock` conflicts with main because both sides moved a pin: merge main. Where the repository's `.gitattributes` names the `simpl-lock` driver (simpl_core), `ready` has registered it and the merge keeps the newer pin; at the merge, lanes does the same for a `simpl-merge` PR. A conflict it leaves (both sides changed `pyproject.toml`'s dependencies) is yours: `poetry lock`.
 - Out of draft, CI may run only the tests your change reaches (simpl_core), the same selection `simpl-checks tests` runs; `main` runs everything after the merge.
+
+## Review before the push
+
+A change lanes' rules colour yellow or red (server code, logic, data, money, sends, access, configuration; `ready` shows the colour) is read by an agent that did not write it before it leaves your machine. `ready` answers `fix` until a round is recorded. A green change (page look, copy, docs, tests, a version bump) needs none, nor does a change in a repository with no lane rules (`ready` shows it no colour). A file added after a round, or a branch name used again after its change merged, asks for a new round.
+
+1. On the change's branch (on a detached HEAD `review` asks you to create it first: a round belongs to the branch), run `simpl-checks review --request -` with what your person asked, as they wrote it, on stdin through a quoted heredoc, so backticks and `$` in their words stay text:
+
+   ```bash
+   simpl-checks review --request - <<'EOF'
+   <their words; several messages if the request built up over them>
+   EOF
+   ```
+
+   It prints a brief built from the change alone: the request, the exact diff, each file's colour, what to look for, the JSON to answer with.
+2. Start a fresh agent with none of this conversation (in Claude Code, a general-purpose subagent, not a fork) and give it the brief as it is. Add nothing: not your summary, your plan, your reasons, or what you think is risky. Its value is that it never saw how the change was made.
+3. Check each finding against the code yourself. Fix the real ones, yourself. Reject the rest with the reason: the code already handles it, the case cannot happen, it is taste.
+4. Record the round: `simpl-checks review --record FILE` (`-` reads stdin), the reviewer's JSON with an `outcome` on each finding: `fixed`, or `rejected` with a `note`.
+5. A second round only when your fixes changed what the code does beyond the findings: step 1 again, with a new fresh agent. Two rounds at most; what is left is for the pull request's reviewer.
+6. Put `simpl-checks review --summary` in the pull request's description.
+
+Where no fresh agent can run (a tool with no subagents), `simpl-checks review --skip "<why>"` records that, and the summary says so. Merging main into the branch keeps its rounds.
 
 While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for the whole change, `simpl-checks tests --list` for what the change selects and why, `simpl-checks tests` to run them. Every command takes `--json`.
 
@@ -58,7 +79,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 
 - **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. Where lanes runs (the PR has a comment by `simpl-lanes[bot]`), a merge your person asked for is the label `simpl-merge`, added at once even while the checks run: lanes squash-merges the PR when the verdict on its head says `merge`, and never on red. No approval click and no `--admin` are needed. In a repository without lanes, `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
 - **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
-- **The stop condition is facts.** `simpl/checks` passing ends the loop. The model's notes in the comment are advice: act on the ones you agree with, never loop on them.
+- **The stop condition is facts.** `simpl/checks` passing ends the loop. The notes in lanes' comment and the reviewer's findings are advice: act on the ones you agree with, never loop on them.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
 - **Any agent can pick up any PR.** Start from `simpl-checks pr N --json`: the same facts the author's agent had.
 
@@ -67,8 +88,8 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 The simpl-standards plugin runs `simpl-checks` at three moments. They guide; CI decides, and a hook's own error never stops you.
 
 - After an edit: new cards on the edited file come back to you.
-- Before `git push` to a PR out of draft, `gh pr create` without `--draft`, or `gh pr ready`: new findings, failing tests, or a diff never tested where Docker runs hold the command back once (tests only up to 100 selected files: above, CI tests them). Do what it asks first. The same diff goes through on every later try: use that only when you cannot (Docker down, a check that cannot run here), and say why in the PR.
-- Before you hand back with uncommitted or unpushed work that this session made: the same, once per diff. A checkout you only read, with someone else's work in it, is left alone.
+- Before `git push` to a PR out of draft, `gh pr create` without `--draft`, or `gh pr ready`: new findings, failing tests, a diff never tested where Docker runs, or a yellow or red change with no review recorded hold the command back once (tests only up to 100 selected files: above, CI tests them). Do what it asks first. The same diff goes through on every later try: use that only when you cannot (Docker down, a check that cannot run here), and say why in the PR.
+- Before you hand back with uncommitted or unpushed work that this session made: the same but the review, once per diff. A checkout you only read, with someone else's work in it, is left alone.
 - After `gh pr create`, a push to a PR, or the label `simpl-merge`: how to turn the PR watcher on, once per session and PR, and what will wake you around lanes' merge. Before `simpl-merge` goes on in a repository without lanes, it says the label merges nothing there.
 - A change to `poetry.lock` or `pyproject.toml`'s dependencies is never held back for the whole suite: that run is CI's.
 
