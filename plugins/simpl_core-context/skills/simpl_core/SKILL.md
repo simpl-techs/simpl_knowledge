@@ -3174,7 +3174,9 @@ ups = await roll_up(entities, RollUp.OWNER, links=links, at=date.today())
   tagline, its LinkedIn vanity name, its site's label) and its learned names from `names`
   links. `build_company_name_index(db, dataset, row_version=, since=)` reads the registry's
   changes; `sweep_removed_companies` tombstones companies the registry no longer holds;
-  `index_learned_names` writes the learned ones. `er_person_name_index` holds a person at
+  `LinkStore` writes the learned ones with every write of a `names` link (record, promote,
+  end, fold), through `index_learned_names`; `LinkStore.index_names(now=, run_id=)` writes
+  every one again, to mend rows written before. `er_person_name_index` holds a person at
   an employer (`build_person_name_index`).
 - **Known path** (`net`): a company mention enters by its names; a brand's name reaches its
   owner as `part_of`; trusted `same` links move a path to the company kept, three steps at
@@ -3542,8 +3544,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   kind's merges (`KIND_STOPPED`). `resolution.merge_reaudit.reaudit_stopped(db, door,
   sites=, now=, run_id=)` checks each stopped kind's last 50 merges again (the page the
   merged row carried against the row kept, the sites read again for a site reading, a
-  namesake's name words), undoes the refuted ones and moves the kind back on when none
-  is; `one_pointer` returns by its replay alone.
+  namesake's name words), undoes the refuted ones and moves the kind back on only when at
+  least one merge holds and none is refuted (`ReauditRun.held`): merges it could not check,
+  or none at all, leave the kind stopped. `one_pointer` returns by its replay alone.
 - `LeadTwinMerger(door)` and `LeadPlaceholderReconciler(door)` merge only through the door
   (`MergeIn`): twins on an agreeing LinkedIn identity, or the email every twin holds and
   the name; a placeholder on a key it carries. An identity the people search found by the
@@ -3712,8 +3715,13 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   `ClaimMention` carries `evidence` (`claims.evidence_key(mention)`), `belief`,
   `found_keys`, `rungs`, `held_out_connection_id`; the rows refuted for a claim on its
   evidence are its mention's `Mention.excluded`: no stage's answer names one and none is
-  a candidate (`stages.never_it`). `PendingClaims.believed()` reads the believed claims;
-  a believed row gone from the registry ends its belief on the next read.
+  a candidate (`stages.never_it`). `PendingClaims.every_believed(batch=)` reads every
+  believed claim, and `every(batch=)` every pending one, a page of each ledger at a time
+  (keyset on `created_at`/`believed_at`, id), never stamped; a believed row gone from the
+  registry ends its belief on the next read. The nightly rungs (`ClaimSites`, `ClaimPages`,
+  `ClaimPeople`) read every page and then do what is owed in run order
+  (`beliefs.run_order`: a claim the rung never ran on first, then the one it ran on
+  longest ago), `per_pass` a run, so no claim waits behind the oldest ones.
 - **The pass**: every source creates in the worker's claims pass (stage 9, while
   `stage.create` is on) and every source is resolved by the name rules and the judge, as
   beliefs. `crm.flow.blocklist_holds.BlocklistHolds(switches)` is the blocklist's
@@ -3726,7 +3734,7 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 - **Stage 8 on a claim's pair** (`resolution.match`, `match_research`):
   `MatchOrigin.BELIEF` / `FOUND_KEY` (`CLAIM_ORIGINS`) let a placeholder be a side when
   its pending claim carries a key (`claim_side(claim)`). `ask_beliefs(db, questions,
-  now=, run_id=)` opens the pairs that owe the rung (`MatchQuestions.reopen` for one
+  now=, run_id=)` opens the pairs that owe the rung, over every believed claim (`MatchQuestions.reopen` for one
   settled on older evidence or a week ago). `same` merges the placeholder into the row;
   one pointer does so only under `stage.match.one_way`, on a `ONE_POINTER` proof;
   `different` is an `Exclusion` on the claim and ends its belief (no link between the
@@ -5844,7 +5852,9 @@ process object at all, which reads the CRM and exports nothing: its scope is a
   blocked with `company` blocks the person too.
 - Each run reads every member id, fetches identifiers only for ids it has not
   seen (`integration.crm_blocklist_entry`, migration
-  `20261029_crm_blocklist_entries.sql`), and marks members that left. A person
+  `20261029_crm_blocklist_entries.sql`), and marks members that left. An entry's
+  `lead_id` and `company_id` follow a merge like any reference (`LEAD_REFERENCE_TABLES`,
+  `COMPANY_REFERENCE_TABLES`) and an undo moves them back. A person
   matches a Simpl lead by the scope's CRM link, LinkedIn URL, then email; a
   company by its CRM link, the matched lead's company, then LinkedIn page or
   domain; one Simpl has none of goes through dedup placement
