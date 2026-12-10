@@ -8,5 +8,5 @@ CLAUDE.local.md
 *.swp
 .idea/
 
-# Project venv (e.g. aider via requirements-agent-ci.txt)
+# Project venv
 .venv/

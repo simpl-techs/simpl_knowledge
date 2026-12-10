@@ -46,16 +46,15 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 
 Salva il token, ti serve al passo 5.
 
-## Passo 5 — Actions secrets (`SIMPL_KNOWLEDGE_PAT`, `DEEPSEEK_API_KEY`)
+## Passo 5 — Actions secret (`SIMPL_KNOWLEDGE_PAT`)
 
 | Secret | Usato da | Valore |
 |--------|----------|--------|
 | `SIMPL_KNOWLEDGE_PAT` | `sync-skill-to-marketplace.yml` | PAT del passo 4 |
-| `DEEPSEEK_API_KEY` | `auto-update-skill.yml` | API key da [DeepSeek](https://platform.deepseek.com/api_keys) |
 
 ### Con org secrets (piano GitHub Team/Enterprise)
 
-Settings (org `simpl-techs`) → Secrets and variables → Actions → **Organization secrets** → New organization secret. Imposta i due secret sopra ed esponili ai repo libreria (tutti o solo quelli elencati).
+Settings (org `simpl-techs`) → Secrets and variables → Actions → **Organization secrets** → New organization secret. Imposta il secret sopra ed esponili ai repo libreria (tutti o solo quelli elencati).
 
 ### Senza org secrets (repository secrets)
 
@@ -63,12 +62,7 @@ Su **ogni** repo libreria che esegue i workflow agent (`simpl_core`, `simpl_api`
 
 1. Apri il repo su GitHub → **Settings** → **Secrets and variables** → **Actions**.
 2. Tab **Secrets** → **New repository secret**:
-   - Name: `DEEPSEEK_API_KEY` — Value: la chiave DeepSeek.
    - Name: `SIMPL_KNOWLEDGE_PAT` — Value: il PAT del passo 4 (stessi permessi: scrittura su `simpl_knowledge`).
-3. Tab **Variables** (opzionale) → **New repository variable**:
-   - Name: `SKILL_AGENT_MODEL` — Value: es. `deepseek/deepseek-chat` (default se omesso).
-
-`auto-update-skill.yml` fallisce subito con errore esplicito se `DEEPSEEK_API_KEY` manca (non tenta più aider con `Bearer` vuoto).
 
 **Nota:** i secret Actions non vanno nelle *Variables* — solo chiavi e token vanno in **Secrets**; le Variables sono per valori non sensibili come il nome modello.
 
@@ -130,7 +124,7 @@ Per ogni libreria interna che vuoi includere:
    bash ~/.simpl_knowledge/cache/library-repo-template/scripts/bootstrap.sh <repo-name>
    ```
 3. Compila `.agent/SKILL.md` (rimuovi i placeholder `REPLACE-ME`).
-4. Verifica i secret Actions: con **org secrets** (`SIMPL_KNOWLEDGE_PAT`, `DEEPSEEK_API_KEY`) ereditati dal repo; senza piano org, imposta gli stessi nomi come **repository secrets** su ogni repo libreria. Controlla che esista `requirements-agent-ci.txt` in root (il bootstrap lo copia dal template).
+4. Verifica i secret Actions: con **org secrets** (`SIMPL_KNOWLEDGE_PAT`) ereditati dal repo; senza piano org, imposta lo stesso nome come **repository secret** su ogni repo libreria.
 5. Commit, push, merge. Al merge in `main`, `sync-skill-to-marketplace.yml` pubblica lo skill direttamente su `main` del repo centrale (nessuna PR).
 
 ---

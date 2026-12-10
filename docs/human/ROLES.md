@@ -9,10 +9,10 @@
 
 | Chi | Cosa fa |
 |-----|---------|
-| **Platform / admin** | Possiede `simpl-techs/simpl_knowledge`: branch protection, CI verde, release `cursor-rules-rolling`, rotazione `SIMPL_KNOWLEDGE_PAT`, onboarding org su `DEEPSEEK_API_KEY`. Risponde se il bootstrap o lo zip delle regole falliscono per tutti. |
+| **Platform / admin** | Possiede `simpl-techs/simpl_knowledge`: branch protection, CI verde, release `cursor-rules-rolling`, rotazione `SIMPL_KNOWLEDGE_PAT`. Risponde se il bootstrap o lo zip delle regole falliscono per tutti. |
 | **Consumer (developer)** | Esegue `team-bootstrap.sh` (marketplace + plugin + regole Cursor + skill Codex). Consulta `catalog.md` prima di nuove integrazioni. Update automatici a ogni sessione. |
-| **Maintainer libreria** | Mantiene `.agent/SKILL.md` e `INTERNAL.md`; usa `/update-skill` quando cambia la superficie pubblica; review delle PR aperte da `auto-update-skill` o dal bot di sync. |
-| **Bot / automazioni** | Apre PR di sync verso `simpl-techs/simpl_knowledge` e bozze skill; **nessun merge automatico** su contenuto sensibile — serve review umana. |
+| **Maintainer libreria** | Mantiene `.agent/SKILL.md` e `INTERNAL.md`; usa `/update-skill` quando cambia la superficie pubblica; review delle PR aperte dal bot di sync. |
+| **Bot / automazioni** | Apre PR di sync verso `simpl-techs/simpl_knowledge`; **nessun merge automatico** su contenuto sensibile — serve review umana. |
 
 ## Cosa fa un developer normale
 
@@ -42,7 +42,6 @@ Non deve mettere in `.agent/SKILL.md` dettagli interni non utili ai consumer. Qu
 
 Le automazioni riducono il lavoro manuale, ma non sostituiscono review umana:
 
-- `auto-update-skill` può proporre una PR quando lo skill sembra driftare dal codice;
 - `sync-skill-to-marketplace` propaga `.agent/SKILL.md` al marketplace;
 - `generate-catalog` aggiorna `catalog.md` / `catalog.json`;
 - `session-refresh` aggiorna cache, regole Cursor e skill Codex locali.

@@ -110,11 +110,10 @@ flowchart LR
 | Audit sync | `provenance.jsonl` | Una riga JSON per sync |
 | Scaffold repo libreria | `library-repo-template/` dentro `simpl_knowledge` | Drift vs template: report `.claude/.simpl-repo-report.json` + skill `repo-context-bootstrap` / `/bootstrap-repo-context` (solo dopo conferma utente) |
 
-## Tre aggiornamenti (dal più al meno automatico)
+## Due aggiornamenti
 
 1. **`/update-skill`** nel repo libreria (intenzionale).  
 2. **Push `main`** su `.agent/SKILL.md` → workflow apre PR su `simpl-techs/simpl_knowledge`.  
-3. **Cron** `auto-update-skill` nel template libreria → PR bozza (review obbligatoria).
 
 ## Cosa non fa
 

@@ -64,7 +64,7 @@ chmod +x .claude/hooks/session-start-refresh.sh .claude/hooks/sync-cursor-intern
 
 # --- scripts/ (repo root) ---
 mkdir -p scripts
-for f in "sanitize-commit-digest.py" "check-compute-tracking.py"; do
+for f in "check-compute-tracking.py"; do
   if [ -f "scripts/$f" ]; then
     echo "  ⚠ scripts/$f already exists — skipping"
   else
@@ -72,13 +72,6 @@ for f in "sanitize-commit-digest.py" "check-compute-tracking.py"; do
     echo "  ✓ created scripts/$f"
   fi
 done
-
-if [ -f "requirements-agent-ci.txt" ]; then
-  echo "  ⚠ requirements-agent-ci.txt already exists — skipping"
-else
-  cp "$TEMPLATE_DIR/requirements-agent-ci.txt" "requirements-agent-ci.txt"
-  echo "  ✓ created requirements-agent-ci.txt"
-fi
 
 # --- .cursor/ ---
 mkdir -p .cursor/rules
@@ -93,7 +86,7 @@ done
 
 # --- .github/ ---
 mkdir -p .github/workflows
-for f in "workflows/auto-update-skill.yml" "workflows/sync-skill-to-marketplace.yml" "pull_request_template.md"; do
+for f in "workflows/sync-skill-to-marketplace.yml" "pull_request_template.md"; do
   if [ -f ".github/$f" ]; then
     echo "  ⚠ .github/$f already exists — skipping"
   else
@@ -120,11 +113,10 @@ echo
 echo "Next steps:"
 echo "  1. Edit .agent/SKILL.md — fill in the placeholders with YOUR library's reality."
 echo "  2. Edit .agent/INTERNAL.md — document the internal conventions for this repo."
-echo "  3. Set Actions secrets (org-wide if you have org secrets; otherwise per repo):"
-echo "       DEEPSEEK_API_KEY — auto-update-skill (aider + DeepSeek)"
+echo "  3. Set the Actions secret (org-wide if you have org secrets; otherwise per repo):"
 echo "       SIMPL_KNOWLEDGE_PAT — sync-skill-to-marketplace (pushes to simpl_knowledge main)"
 echo "  4. Commit and push:"
-echo "       git add .agent/ .claude/ .cursor/ .github/ scripts/ requirements-agent-ci.txt CLAUDE.md"
+echo "       git add .agent/ .claude/ .cursor/ .github/ scripts/ CLAUDE.md"
 echo "       git commit -m 'chore(agent): bootstrap agent context'"
 echo "       git push"
 echo "  5. On merge to main, the sync workflow will open a PR in the marketplace."
