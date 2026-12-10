@@ -30,7 +30,7 @@ The same loop for every agent and every person driving one. The checks give fact
 
 ## Review before the push
 
-A change lanes' rules colour yellow or red (server code, logic, data, money, sends, access, configuration; `ready` shows the colour) is read by an agent that did not write it before it leaves your machine. `ready` answers `fix` until a round is recorded. A green change (page look, copy, docs, tests, a version bump) needs none.
+A change lanes' rules colour yellow or red (server code, logic, data, money, sends, access, configuration; `ready` shows the colour) is read by an agent that did not write it before it leaves your machine. `ready` answers `fix` until a round is recorded. A green change (page look, copy, docs, tests, a version bump) needs none, nor does a change in a repository with no lane rules (`ready` shows it no colour). A file added after a round, or a branch name used again after its change merged, asks for a new round.
 
 1. On the change's branch (on a detached HEAD `review` asks you to create it first: a round belongs to the branch), run `simpl-checks review --request -` with what your person asked, as they wrote it, on stdin through a quoted heredoc, so backticks and `$` in their words stay text:
 
