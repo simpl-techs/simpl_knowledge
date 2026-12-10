@@ -5363,7 +5363,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `strategy.receipt_reason_unclassified`; `other_connection`, a walk on a connection that is
   not the step's identity's, waits and a step's run ignores it; `walk_busy` waits and counts
   as a step that did not run; `card_pending`, a step refused while a card about the person
-  waits for the seller's answer, waits; `branch_not_live` waits, and the emitter's next reconcile
+  waits for the seller's answer, waits; `lookup_unanswered` (an email step's address lookup
+  found no answer) and `bought_drafts_waiting` (the identity leaves too many drafts to bought
+  addresses unapproved) wait; an email step whose address lookup runs has no receipt and reads
+  as not stopped; `branch_not_live` waits, and the emitter's next reconcile
   withdraws the directive); a second stop of the same unit, person and move for the same reason inside the
   review window waits for the review (`StepReceipts.refused_before`); a `rule:<function>`
   reason, or a written row a SQL rule cancelled, is reported naming the rule (a second
