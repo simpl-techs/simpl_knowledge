@@ -23,22 +23,11 @@ Internal-only conventions for working *inside* this repo. Stays local, never syn
    - `sync-skill-to-marketplace.yml` pushes the new SKILL.md straight to the marketplace `main` (no PR). A red run means nothing was published.
    - Teammates' agents see the new version on next `/plugin marketplace update`.
 
-## Weekly safety net
-
-Every Monday, `auto-update-skill.yml` runs **aider** (DeepSeek) against the last week of commits. If `.agent/SKILL.md` has drifted from reality, a PR is opened here with a proposed fix, labeled `needs-review`.
-
-The workflow installs `aider` into a **`python3 -m venv .venv`** (`requirements-agent-ci.txt`; `.venv/` is gitignored — same layout you can use locally to debug `aider`).
-
-Someone on the team reviews it — usually takes 5-10 minutes — and merges or closes.
-
 ## Secrets required in this repo
 
 Configure under **Settings → Secrets and variables → Actions** (org secrets if available, otherwise **repository secrets** on each library repo):
 
-- `DEEPSEEK_API_KEY` — for `auto-update-skill` (aider + DeepSeek).
 - `SIMPL_KNOWLEDGE_PAT` — fine-grained PAT with Contents write access to `simpl-techs/simpl_knowledge` (for `sync-skill-to-marketplace`).
-
-Optional **repository variable**: `SKILL_AGENT_MODEL` (default `deepseek/deepseek-chat`).
 
 ## Extending
 

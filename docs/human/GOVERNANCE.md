@@ -16,7 +16,6 @@
 ## Prompt injection / skill
 
 - Le `SKILL.md` sono **input fidati** per l’agent: trattale come codice produzione.
-- Il workflow `auto-update-skill` **sanitizza** il digest git e **vieta** modifiche fuori da `.agent/SKILL.md` (fail della CI).
 - [Inference] Riduce il rischio; non sostituisce review umana e cultura security.
 
 ## AgentShield + hook

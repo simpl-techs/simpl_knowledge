@@ -28,7 +28,7 @@ node ~/.simpl_knowledge/cache/scripts/shared-hooks/repo-context-check.js --print
 
 ## 2. Explain impact (no emojis)
 
-- **Org-owned** files (workflows, hook shims, `sanitize-commit-digest.py`, Cursor adapter under `.cursor/hooks/`, `repo-internal.mdc` placeholder): safe to refresh from template.
+- **Org-owned** files (workflows, hook shims, `check-compute-tracking.py`, Cursor adapter under `.cursor/hooks/`, `repo-internal.mdc` placeholder): safe to refresh from template.
 - **Repo-owned** files (`.agent/*`, `CLAUDE.md`, `.claude/settings.json`, `.cursor/hooks.json`): only created or replaced when **missing** or still containing template placeholders. If `outdated` with real content, **do not overwrite** — tell the user to edit manually or use `/update-skill` / `/skill-create`.
 
 ## 3. Confirm
