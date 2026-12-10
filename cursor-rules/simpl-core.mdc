@@ -4740,7 +4740,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   arrivals go to the unit holding the person.
 - **Jobs** for simpl_flow to deploy: `services.strategy.jobs.admit_offers`,
   `scan_facts`, `run_intake` (the planner's intake, below), `reconcile_directives`,
-  `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert) and
+  `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert; a
+  first plan the customer's spent first-plan budget holds back is not overdue) and
   `rank_proposals` (the proposal queue's ranks, below). Run by hand, not scheduled:
   `backfill_touched(db, customer_id=, limit=, now=)`, once per customer when its strategy is
   switched on, in slices. Up to `limit` of the customer's units whose connections had a touch
