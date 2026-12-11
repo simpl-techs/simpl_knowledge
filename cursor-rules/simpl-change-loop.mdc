@@ -21,7 +21,7 @@ The same loop for every agent and every person driving one. The checks give fact
 - Run the tests through `simpl-checks tests` or `ready`, not pytest by hand: the hooks know only the runs it records. If its pytest cannot load the repository's packages, point it at the right one (`--pytest`, `SIMPL_CHECKS_PYTEST`).
 - Push only when it answers `next: push` (exit 0). On `fix` (exit 1), fix what each card says and run it again. On exit 2 it could not run: say why, and push; the PR runs everything.
 - Never push to find out what CI says about something `ready` can tell. A PR round costs a full CI run, a local check seconds.
-- Tests that use the database fixture need Docker. Without it `ready` names them and leaves them to the PR. A failure with an open `main-broken` issue is marked as not yours: leave it.
+- Tests that use the database fixture need Docker. Without it `ready` names them and leaves them to the PR. A failure with an open `main-broken` issue was there before your change: it does not hold your push, and *A broken main* below says who fixes it.
 - Above 100 selected test files, or the whole suite, `ready` and `tests` run none and say so: the PR's CI runs them in parallel shards, faster than here (`--run-all` runs them here anyway). Push; the verdict tells you.
 - As in CI, a test that fails is run once more. One that passes then is flaky: listed, never yours to fix, and it does not fail `ready` or the verdict.
 - Go over the simpl_knowledge rules for the areas you touched and improve the change where it falls short. The comments and docstrings next to the code you changed are part of the change: update or delete each one.
@@ -74,6 +74,16 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 | `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
 | `merged` | done |
 | `hand_off` | stop: write in the PR what you tried and what is left, and tell your person |
+
+## A broken main
+
+An open `main-broken` issue means main fails that test for everyone: every PR that runs it carries the failure, and no run can tell whether a new change breaks it too. It is fixed first, never left for someone else.
+
+- **Assigned to your person.** Lanes assigns the authors of the pull requests merged since main last passed; `simpl-checks` says "assigned to you". The fix is your next pull request in that repository, before any other there: fix the cause, or revert your own pull request that broke it, never a colleague's without them (an issue can assign several authors). Tell your person as soon as you see it, even in the middle of other work.
+- **Assigned to someone else.** Keep it out of your change, but never stay silent: your report to your person names the test, the issue, who is assigned and since when.
+- **Nobody assigned** (it was already failing when lanes first read the repository), **or open for more than a day.** It is the team's. Offer your person to fix it in its own pull request.
+- Before you start a fix, in any of these cases, read the issue's comments and the open pull requests that name it. If nobody is on it, comment on the issue that you are, so two agents do not fix it twice; if someone is, leave it to them.
+- The issue closes itself when the test passes on main. Skipping, marking xfail, deleting or loosening the test is not a fix: that is a person's call (*Rules*).
 
 ## Rules
 
