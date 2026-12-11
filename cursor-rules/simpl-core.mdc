@@ -6649,8 +6649,10 @@ service's own database login. It admits and reads; the research worker runs ever
     role, never the table grants alone.
 - **What the login needs besides:** SELECT on `sales.customer`, `sales.lead` and
   `sales.company` (admission checks the customer, lead or company exists and is no
-  placeholder; service logins have it already), a Wasabi read key for the page bucket to
-  read the pages a request returns (`services/osint/pages.py`). A seat named on a read
+  placeholder, and a company research's read takes the company's registry columns from
+  `sales.company` with the login's own rights; service logins have it already), a Wasabi
+  read key for the page bucket to read the pages a request returns
+  (`services/osint/pages.py`). A seat named on a read
   needs what research's seat check reads (`sales."user"`, `sales.identity_loan`).
 - **Tests:** a login holding only the role submits and reads every kind
   (`tests/services/osint/test_osint_caller_role.py`); callers test against
@@ -6871,7 +6873,17 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   `profile_reads` (its children and the reads its `profile_read` events name: status,
   reason, raw object key, `lead_experience_ids`: the `sales.lead_experience` rows a read
   inserted, `[]` when none was new, None when it wrote none; never the seat or its proxy
-  request, which are one customer's).
+  request, which are one customer's), and `registry` (a company subject's Italian business
+  registry facts, `CompanyRegistry`, read from `sales.company` by the request's
+  `company_id` in the read's snapshot, never stored on the request: `ateco_code`,
+  `ateco_version`, `legal_form`, `registry_revenue` with `registry_fiscal_year`,
+  `registry_employees` with `registry_employees_year`, `share_capital`,
+  `incorporation_date`, `registered_address`, `rea_number`, `registry_enrichment_source`,
+  `registry_enrichment_at`; never the PEC; None for a person or topic and for a company no
+  registry wrote to; simpL/plans/registry-in-research-plan.md, step 6, 2026-12-10. An
+  optional field: a caller that ignores it is unchanged. A research of an Italian company
+  asks aziende.it for these through simpl_scraping's research pool, so a read after that
+  lookup's crawl carries them; the read does not wait for it).
   `FetchRead`: the inbox row's status and the page. `CrawlRead`: `counts` and the pages of
   the `crawl_page` events after the cursor, each with the `media_type` and `http_status`
   `scraping.research_crawl_page` holds. simpl_scraping's drainer fills them for stored
