@@ -6528,6 +6528,12 @@ search. The seed migrations' headers explain every key (`20261112100100`, `20261
     pinned, the rollback targets. Never make a new key required, never change a value in
     `POLICY_DEFAULTS`, and bump `schema_version` when a model change must tell old
     documents from new ones.
+  - **Request priority**: `request_priority(policy_priority, *, customer_id)`
+    is the priority a request's `scraping.research_inbox` rows and search calls take: the
+    policy's `inbox_priority` with a customer, `INTERNAL_PRIORITY_DROP` (0.5) lower
+    without one (entity resolution, book discovery, staff tools), so a caller waiting on
+    its answer goes first. Admission writes fetch and crawl rows with it; simpl_scraping's
+    research pool writes research, search, profile read and people search rows with it.
 - **Load** (`services/osint/policy_loader.py`): keep one `PolicyLoader` per process.
   - `await loader.load(session, policy_key, kind)` returns the active version as a
     `LoadedPolicy` (`id`, `policy_key`, `kind`, `version`, typed `document`; its type
