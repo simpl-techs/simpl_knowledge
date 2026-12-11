@@ -319,7 +319,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   version until it is switched, and `sales_datasets_flow` leaves a kind whose active
   version is a copy. `scraping_pages` (migration 231, `gcp_scraping_pages_copy`) copies
   `scraping.pages`, one row per page; every version of a page is in
-  `scraping_page_versions`, which simpl_scraping writes and this repo only maintains.
+  `scraping_page_versions`, which simpl_scraping writes and this repo only maintains, as
+  it does `google_maps_reviews`, every Google Maps review.
 - `gcp_sales_articles_fill` (hourly) fills every company's articles, any age, into
   `sales_articles` version 2 (migration 186; maintained, not active, not projected), as
   `gcp_sales_job_offers_fill` does the job offers.
