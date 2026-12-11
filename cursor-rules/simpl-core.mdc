@@ -4437,7 +4437,21 @@ The conversation backfill (`ConversationProcessor.process`) is the live
 caller: it creates the lead for a counterpart nobody is yet, and links the
 participant row, only once its sales check has read the thread and judged it a
 sale. Email sync creates leads only on a thread a connection already holds, for
-people at the lead's own company (`services/email/thread_people.py`); elsewhere
+people at the lead's own company (`services/email/thread_people.py`), and for a
+lead's colleague who writes the seller a new thread
+(`services/email/colleague_connection.py`, Raff 2026-12-11). That second case is a
+person writing from the company's own domain (never a mail provider's, a team inbox
+or a machine), on a company where the seller has an open sale (`POSITIVE_CATEGORIES`)
+with a lead they wrote to (`ConversationThreadRepository.find_written_connection_at_company`),
+never at a company the team holds as a Customer nor for a person the team holds in
+Non sales. It opens the seller's connection to that person: Connected (they wrote
+first, as the backfill's `connection_category`), origin `conversation`, the written
+lead's ICP, status-history reason `colleague_wrote_new_thread:<ulc id>`. The
+connection's `lead_claimed` is closed in the same transaction, so the person's own
+message wakes it as `message_received` and SimpL answers them, never with a cold
+first touch. Best effort: a failure leaves the thread out as before. Not for owners
+the sync stores without a connection (SimpL's own team, whose conversation backfill
+reads those threads). Elsewhere
 `ConversationService.upsert_participants` links a participant to the lead
 `LeadPlacementService.resolve` finds (writing nothing) and leaves anyone else
 `participant_type=2`, unlinked. A CRM contact (`crm_entity_onboarding.upsert_contact_lead`,
