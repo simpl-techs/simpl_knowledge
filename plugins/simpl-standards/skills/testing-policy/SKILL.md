@@ -71,7 +71,7 @@ Also in `data-flow-discipline` → *Test and fixture data discipline*.
 - A PR runs the whole suite, or, where the repo's `checks.yml` says `tests: selected` (simpl_core), only the test files its change reaches: through imports, tables, data files, conftests, a lock file (everything). A draft there runs no test until it is marked ready.
 - A test the selection wrongly leaves out shows when `main`'s full run fails after the merge, as a `main-broken` issue. When a test depends on something its imports cannot show, declare it as a selection override in the repo's simpl_devops policy (`[[selection.overrides]]`).
 - A test the run was given that is not in its report did not pass: lanes lists each one (card `tests-not-run`): an import that failed without a report, a `-k` or `--ignore` left in, a worker that crashed. Tests marked `live` never run in a PR.
-- Locally, run `simpl-checks tests`: the same selection, each file with its reason (`change-loop`). A failure with an open `main-broken` issue is not yours to fix.
+- Locally, run `simpl-checks tests`: the same selection, each file with its reason (`change-loop`). A failure with an open `main-broken` issue was there before your change; who fixes it, and when: `change-loop` (*A broken main*).
 
 ## For agents
 
