@@ -4463,10 +4463,14 @@ journaled merges does (`CompanyMergeService` / `LeadMergeService`, private to
 `services/dedup`, `tests/test_dedup_merge_surface.py`). It folds a duplicate into a
 survivor: nullable fields are backfilled, every known reference is repointed, colliding
 rows are dropped, and the source is deleted only after a sweep proves nothing
-*registered* still references it. The sweep iterates the hand-maintained
-registry, not the FK catalogue, so a table missing from the list is invisible to
-it; `tests/test_dedup_merge_completeness.py` checks the registries against
-`pg_constraint` to keep that drift detectable. `MergeResult.skipped_tables`
+still references it: the registry, and every foreign key in the database's own
+catalogue (`unlisted_references`) that no list names. A key a merge leaves on
+purpose is in `COMPANY_LEFT_ON_MERGE` / `LEAD_LEFT_ON_MERGE` with its reason; a
+source with rows under any other key is refused by the journaled merge's check
+(and by the engine, `MergeConflictError`), as is a connection a lead merge drops
+with rows under a key `ULC_LEFT_ON_MERGE` does not name, so a table another
+repository adds can never be dropped, orphaned or block a delete in silence. `tests/test_dedup_merge_completeness.py` checks the same
+against the test schema. `MergeResult.skipped_tables`
 lists reference tables absent from the current database — check it, because a
 skipped table is also skipped by the safety sweep.
 
