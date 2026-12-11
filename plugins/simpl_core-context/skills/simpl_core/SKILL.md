@@ -6138,9 +6138,12 @@ text). `version_row(row)` and `stored_version(row)` convert; `StoredPageVersion`
   these constants, not the catalog: a reading process needs read access to the bucket,
   no grant on `row_store`. Never open the tables by name elsewhere.
 - **The writer** is simpl_scraping's (`scraping_worker`): `record_queued(session_scope,
-  dataset, batch_rows=, max_batches=, run_id=)` commits the oldest queued versions a
-  batch at a time and deletes each batch after its commit (`RecordedVersions`). No
-  cursor; a replayed batch writes the same values again (every row has `ROW_VERSION`).
+  dataset, queue=, rows=, batch_rows=, max_batches=, run_id=)` commits the oldest queued
+  versions a batch at a time and deletes each batch after its commit (`RecordedVersions`).
+  No cursor; a replayed batch writes the same values again (every row has `ROW_VERSION`).
+  `queue` (a session to a `QueuedRows`: `oldest`, `delete`, `oldest_created_at`, rows with
+  an `id`) and `rows` (a batch to its rows, one a key) default to the page versions'; the
+  Google Maps reviews pass their own.
 - **The first fill**: `backfill.backfill_page_versions(session_scope, dataset, catalog,
   before=, end_block=, blocks_per_append=, blocks_per_read=, pause_s=, max_ranges=,
   max_runtime_s=)`
@@ -6166,6 +6169,30 @@ text). `version_row(row)` and `stored_version(row)` convert; `StoredPageVersion`
 - `sales_datasets.scraping_pages.SCRAPING_PAGES` (kind `scraping_pages`, in
   `TABLE_COPIES`) copies `scraping.pages` for seek by a fingerprint walk, 5M pages a run;
   the column kind `hex` (0.8.723) copies a `bytea` as lowercase hex.
+
+### Google Maps reviews in the row store
+
+`simpl_core.scraping_record.google_maps_reviews`: every Google Maps review simpl_scraping
+reads, in the dataset `google_maps_reviews` (`NAME`, `KIND`, `VERSION` 1, `SHARDS` 16;
+`SPEC`, `REVIEW_COLUMNS`). Key Google's review ID; the columns of simpl_api's
+`sales.place_review` but `review_url` and `reviewer_avatar_url`, `photos` and
+`visit_answers` as canonical JSON text, the page version as text. No index but the
+system ones: it is read by key only, and it is not served by the query service.
+
+- `review_row(row)` gives the row of a review read from Postgres (attributes or a
+  mapping); `row_version` is `review_row_version(first_seen_at)`, microseconds since the
+  epoch, so the latest sighting of a review replaces it and an older one never does. A
+  row without `source_page_version_id` (or any other required field) is refused at the
+  commit (`RowValidationError`). `place_source_id` is the place of the latest sighting: a
+  review Google lists under two places holds the one walked last.
+- `review_rows(queued)` gives a batch's rows, one a key (a commit refuses a key twice):
+  each review's latest sighting. Pass it as `record_queued`'s `rows`.
+- The writer, the queue (`scraping.place_review_queue`) and the dataset's config row are
+  simpl_scraping's. Postgres keeps only each place's walk (`scraping.maps_review_walks`).
+- Erasure: no index holds `reviewer_id`, so finding one reviewer's keys scans all 16
+  shards; erasing writes a tombstone per key, and old Lance versions and backups keep the
+  data until they are cleaned up. A later sighting of the review has a later
+  `first_seen_at`, so it overwrites the tombstone and the review comes back.
 
 ### OSINT research contracts
 
