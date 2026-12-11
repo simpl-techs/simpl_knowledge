@@ -4981,7 +4981,14 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   (`live_branches`) and, for each identity that writes branches, the first touches its
   limits still let out today (`invitations_left_today`, `first_emails_left_today`; turn
   value `identity.first_touches_left`, `CompanyReads.first_touches_left`, every walk's sends
-  taken off). Data only: no rule reads them. It also gives each person's languages and the language each identity
+  taken off) and the invitations the plans queued on it that have not gone yet
+  (`invitations_queued`, `seat_limits.queued_invitations`: live directives whose followed
+  receipt is an invite). `invitations_left_today` is the room a new invitation has after
+  that queue (`SeatCapacity.invitations_free`); the first-plan budget reads only the daily
+  totals. Each identity also names who takes the calls its conversations lead to
+  (`calls_taken_by_id`, `calls_taken_by`: `CompanyReads.call_takers`, the booking path's
+  `sales.meeting_booking_seller`, so a sales identity shows the colleague it hands off to;
+  a lent identity resolves as its notices do). Data only: no rule reads them. It also gives each person's languages and the language each identity
   would write to them in (`PersonView.languages`, `writes_in`:
   `plan_check.person_language_view`, the check's own resolution), and the customer's own
   team rules (`PlanningDossier.team_rules`: `sales.responsibility` without the default
