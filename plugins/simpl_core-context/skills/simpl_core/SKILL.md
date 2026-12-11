@@ -3039,11 +3039,19 @@ simpl_flow's conversation processor runs it before the reconciler, every 15 minu
   company found or created by that LinkedIn id (`CompanyByIdService`,
   `LeadRepository.tie_unknown_employer`); a lead that is not parked keeps the `jobs_only`
   rule (no company created);
+- it moves a parked lead whose current role names a real company there, with its
+  connections and runs (`move_parked_lead`, the company picked by
+  `LeadRepository.current_experience_company_ids`, `MOVES_PER_PASS` per pass), whatever
+  the lead's claim: the reconciler reaches a lead only through its claim's turn, which may
+  not come (see below);
 - it asks the profile of a connected parked lead with a LinkedIn URL and no role on file
   through `ProfileReads` (`ResearchProfileReads`: the research API, no seat, so Olostep),
   at most once in `READ_AGAIN_AFTER` (7 days) per lead, `READS_PER_PASS` per pass.
 
-It moves no lead itself: the reconciler's next pass does.
+The reconciler still moves a parked lead whose claim comes up, but it cannot be counted on
+for a recent claim: entity resolution's claims pass (`PendingClaims.read`, hourly) stamps
+every pending lead claim at once, so the reconciler's 100 a pass, oldest first, only reached
+the oldest ~400 of 473 claims (2026-12-11).
 
 ### Checked examples and replay (entity resolution, phase 1)
 
