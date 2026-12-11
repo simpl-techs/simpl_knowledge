@@ -3030,6 +3030,21 @@ A lead whose company is unknown waits on its own stand-in company (origin
 (current experience, then the claim's company evidence). Run the reconciler, and it moves
 the lead with its connections and runs once one resolves.
 
+A parked lead the reconciler cannot move for lack of a current role gets one from
+`simpl_core.services.dedup.parked_profiles.ParkedProfiles(db, reads).run(now=…)` (ENG-1475;
+simpl_flow's conversation processor runs it before the reconciler, every 15 minutes):
+
+- it ties a parked lead's current role at an employer SimpL did not know (a job row with
+  `company_id` NULL and `raw.company.linkedin_id`, as a profile read writes it) to the
+  company found or created by that LinkedIn id (`CompanyByIdService`,
+  `LeadRepository.tie_unknown_employer`); a lead that is not parked keeps the `jobs_only`
+  rule (no company created);
+- it asks the profile of a connected parked lead with a LinkedIn URL and no role on file
+  through `ProfileReads` (`ResearchProfileReads`: the research API, no seat, so Olostep),
+  at most once in `READ_AGAIN_AFTER` (7 days) per lead, `READS_PER_PASS` per pass.
+
+It moves no lead itself: the reconciler's next pass does.
+
 ### Checked examples and replay (entity resolution, phase 1)
 
 The entity resolution service (plan: `entity-resolution-service-plan-2026-11-17.md` in the
