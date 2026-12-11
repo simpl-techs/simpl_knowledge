@@ -3027,8 +3027,8 @@ is the one rule for a stored LinkedIn profile contradicting a weak match.
 A lead whose company is unknown waits on its own stand-in company (origin
 `inbound_person`; the shared `(Unknown company)` row is legacy and leads leave it)
 (`simpl_core.services.dedup.parking`: `park_lead`, `record_parked_claim`,
-`move_parked_lead`), with a pending claim `LeadPlaceholderReconciler` tries on every pass
-(current experience, then the claim's company evidence). Run the reconciler, and it moves
+`move_parked_lead`), with a pending claim `LeadPlaceholderReconciler` tries whenever it is
+due (current experience, then the claim's company evidence; "The reconciler's turn" below). Run the reconciler, and it moves
 the lead with its connections and runs once one resolves.
 
 A parked lead the reconciler cannot move for lack of a current role gets one from
@@ -3049,10 +3049,11 @@ simpl_flow's conversation processor runs it before the reconciler, every 15 minu
   through `ProfileReads` (`ResearchProfileReads`: the research API, no seat, so Olostep),
   at most once in `READ_AGAIN_AFTER` (7 days) per lead, `READS_PER_PASS` per pass.
 
-The reconciler still moves a parked lead whose claim comes up, but it cannot be counted on
-for a recent claim: entity resolution's claims pass (`PendingClaims.read`, hourly) stamps
-every pending lead claim at once, so the reconciler's 100 a pass, oldest first, only reached
-the oldest ~400 of 473 claims (2026-12-11).
+The reconciler still moves a parked lead whose claim comes up, but a claim it tried waits up
+to a week for its next turn, and a role a profile read writes is not on the claim, so it
+does not bring that turn forward. Moving a parked lead (`move_parked_lead`, whoever
+calls it) makes its claim due at the next pass (`UnresolvedLeadClaimRepository.make_due`),
+to merge or settle it.
 
 ### Checked examples and replay (entity resolution, phase 1)
 
@@ -3706,8 +3707,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The product's claims (entity resolution, build item 11)
 
 - **Pending claims are cases** (`resolution.claims`): `PendingClaims.read` turns the pending
-  rows of `sales.unresolved_company_claim` and `sales.unresolved_lead_claim` (oldest
-  first, `CLAIMS_PER_PASS` of each) into mentions of their ledger `source`, the consumer
+  rows of `sales.unresolved_company_claim` (least recently read first, stamped) and
+  `sales.unresolved_lead_claim` (never stamped: the ladder's untried first, then its
+  oldest tries, `least_recently_er_tried`), `CLAIMS_PER_PASS` of each, into mentions of their ledger `source`, the consumer
   (`inbound`, `crm_blocklist`, `conversation_processor`...), named by the claim's own name
   or its placeholder's. Every source runs under `claim_policy(source, create=)`: every
   method and every name stage, a placeholder for what it cannot place; the worker's pass
@@ -4486,6 +4488,17 @@ placeholder into the lead holding that identity; when no lead holds it yet, it
 creates the person first (`get_or_create_lead`, origin
 `lead_placeholder_reconciler`, exported as `RECONCILED_LEAD_ORIGIN`). Only the
 identity recorded on the claim creates a lead.
+
+**The reconciler's turn** (`UnresolvedLeadClaimRepository.claim_pending`, 2026-12-11). A
+pass takes the claims that are due: never tried, or with new evidence, first; then those
+whose wait is over. A claim waits longer after each try (`RETRY_WAITS`: an hour, six
+hours, a day, then a week). A write that changes a key of the claim's JSON the reconciler
+reads (`EVIDENCE_KEYS`: `linkedin_url`, `mini_profile_urn`, `email`, `full_name`,
+`people_search`, `company`), through `upsert`, `record_identity` or `record_details`, or
+that attaches a placeholder, makes the claim due at the next pass. A new message alone
+(`source_ref`) does not. A writer that changes what the reconciler reads outside the
+claim calls `make_due(lead_id=)`. Only the reconciler stamps `attempts` and
+`last_attempted_at`; entity resolution's claims pass reads lead claims without them.
 
 `LeadTwinMerger.merge_if_twins(lead_ids, session=...)` merges leads that are
 one person stored twice, as `judge_lead_twins` decides: their LinkedIn
