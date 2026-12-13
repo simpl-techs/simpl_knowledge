@@ -6725,6 +6725,54 @@ service's own database login. It admits and reads; the research worker runs ever
 - **Tests:** a login holding only the role submits and reads every kind
   (`tests/services/osint/test_osint_caller_role.py`); callers test against
   `FakeOsintRequests` and `WorkerSimulator` (below).
+- **Watches** (`services/osint/watches.py`, `services/osint/watch_items.py`; migrations
+  `20261212160000_scraping_watch.sql`, `20261212160200_osint_watch_policy.sql`,
+  `20261212160300_scraping_feed_item.sql`; ENG-1502): a feed or a page the scraper re-reads
+  on a cadence until the caller retires it, for simpl_ops' field-learning register. On
+  `OsintRequests`, `OsintRequestsApi` and `FakeOsintRequests`:
+  - `submit_watch(origin, WatchSpec(url, read_as="feed"|"page")) -> Watch`: one
+    `scraping.watch` row, live until retired, which simpl_scraping's field run drains into a
+    resource under its own `field_source` policy (the cadence is that policy's; the watch
+    names no scraper policy). Admitted by the active version of the `osint.policy` key
+    `watch` (kind `watch`, `WatchPolicy`: `source_types`, `purposes`,
+    `max_live_watches_per_source_type`), whose id the row keeps (`policy_id`, with the
+    purpose). In order: internal only (`internal_only` for a customer), a public URL
+    (`private_address`), the key (the same ask under (source type, key) returns the row,
+    even retired, whatever version is active; another URL, reading, source id or purpose
+    is `idempotency_key_reused`), the policy (`no_active_policy` while none is active, the
+    seed's state; `source_type_refused`, `purpose_refused`), one live watch per (source
+    type, URL) (`url_already_watched`; compared as written), the cap (`budget_spent`, unit
+    `watches`; paused watches count; a version with cap 0 stops new watches).
+  - `retire_watch(origin, watch_id, reason)`, `pause_watch(origin, watch_id)`,
+    `resume_watch(origin, watch_id) -> Watch`: under the row's lock; another source type's
+    watch is `watch_of_another_source`, an unknown id `WatchNotFound`. A retire is once and
+    final (paused or not); pause and resume set and clear `paused_at`, return the watch
+    unchanged when there is nothing to do, and refuse a retired watch (`watch_retired`).
+  - `read_watch(watch_id) -> Watch | None`; `list_watches(source_type, live_only=True,
+    limit=1000) -> list[Watch]`, newest first. `Watch` carries what was asked for, the
+    retire, `paused_at`, and the scraper's columns: `resource_id`, `scraper_status`
+    (`pending`, `seeded`, `refused`, `retired_by_fleet`, `paused`, `closed`;
+    `WatchScraperStatus`, typed `str` on the read model), `checked_at`, `last_read_at`,
+    `last_read_error` (words only), `items_listed`.
+  - `read_watch_items(source_type, after=0, watch_id=None, limit=100) -> WatchItems`: the
+    posts and page changes (`scraping.feed_item`) of the source type's watches that reached
+    a final status (`read`, `deleted`, `unreachable`, `failed`; never `listed`, nor `skipped`: an entry seen on a feed's first read beyond its newest ones and never fetched), each once,
+    in the order they settled, whole transactions per page; pass `next_cursor` back as
+    `after`. The cursor is the settling transaction's id; a read returns only rows older
+    than every transaction still running, so a late commit is never skipped. `WatchItem`:
+    kind, status, title, URLs, author, `published_at` and `date_origin`, `is_teaser`,
+    `main_text` (at most 100,000 characters, `main_text_truncated`).
+  - The double: `FakeOsintRequests(watch_policy=WatchPolicy.model_validate({...}))` (none:
+    every new watch refused `no_active_policy`), `set_watch_progress(watch_id, ...)` for the
+    scraper's columns, `add_watch_item(watch_id, ...)` for a settled item.
+  - Grants: `osint_caller` SELECT on both tables, INSERT of the caller's columns of
+    `scraping.watch` and UPDATE of `retired_at`, `retire_reason`, `paused_at`;
+    `scraping_worker` (the field run's login) SELECT and only the run's columns of each (no
+    DELETE); the `scraping_app` group holds nothing on either table. The role's
+    rollback needs `20261212160300` and `20261212160000` rolled back first, in that order.
+    The registration probe is the crawl policy `field_probe` (`20261212160100`: one page,
+    `field_watch` callers, purpose `field_learning`, 300 pages a day). Both policies are
+    seeded inactive; activation needs Jackie's yes.
 
 ```python
 from simpl_core.services.osint.policy_loader import PolicyLoader
@@ -7001,7 +7049,8 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   that could not be used is kept, when the read went on to its next reader.
 - **Test doubles** (`services/osint/testing.py`), shipped with the package:
   - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `latest`, `history`); type your dependency with it. `OsintRequests` implements it.
+    `latest`, `history`, and the watch calls above); type your dependency with it.
+    `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
     same spec models and `RefusalReason` values (a private address and a reused key are
