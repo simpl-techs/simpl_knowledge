@@ -33,6 +33,9 @@ Keep fixes from review or CI on the same task's branch and PR. For a new task, s
 
 - Stage only this task's changes, inspect `git diff --cached` and commit. Follow `change-loop` for checks and review before pushing.
 - Push the work branch, open or update the PR as chosen above and give the user its link. Opening a PR grants no permission to merge or promote it.
+- Before reporting the task complete, account for every local change you made in every repository and release line. Run `git status --short --untracked-files=all` in each task worktree. Compare `git rev-parse HEAD` with `gh pr view --json url,baseRefName,headRefOid,state` on each work branch. Verify the base, the pushed commit and the PR state. Include every PR link in the handoff.
+- After an interruption or a local preview, resume from the task's worktrees when implementation is authorized. Recheck the current workflow and finish any missing commits, pushes and PRs without waiting for another request. Leave unrelated edits alone. Respect an explicit request to keep the work local.
+- If publication is blocked, report the exact blocker, the worktree path, the branch or detached commit and what still needs to reach a PR. Keep the task open until those changes are accounted for.
 - Commit messages may end with a `Co-Authored-By: Claude …` trailer. No other generated-by lines (e.g. "🤖 Generated with Claude Code").
 - Never invent Linear or GitHub issue ids in commits or PR bodies.
 
