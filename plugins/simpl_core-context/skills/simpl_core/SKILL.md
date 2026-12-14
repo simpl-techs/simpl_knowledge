@@ -6033,6 +6033,54 @@ result = await run_with_db_retry(
   that.
 - `simpl_core.sales_domain.db_retry` is a back-compat alias for this module.
 
+## A replaced Cloud Run revision stops (`cloud_run.revision_retirement`)
+
+After a deploy moves the traffic, Cloud Run keeps the old revision's instances up for
+minutes to an hour, and each keeps its connection pools at their peak. On 2026-12-14
+such overlaps ran the database out of connection slots three times (ENG-1528). A Cloud
+Run service starts the watch in its lifespan and closes it at shutdown, and marks its work
+(`cloud_run.work_in_flight`) so the watch knows what a stop would cut:
+
+```python
+from simpl_core.cloud_run.revision_retirement import RetirementWatch
+from simpl_core.cloud_run.work_in_flight import WORK_IN_FLIGHT, WorkInFlightMiddleware, lasting
+
+app.add_middleware(WorkInFlightMiddleware)  # last: the outermost
+...
+async def run_job():                        # every job run (executor, lease guard...)
+    with WORK_IN_FLIGHT.doing():
+        await job()
+...
+with lasting():                             # a task that lives as long as the process
+    asyncio.create_task(drain_forever())
+...
+watch = RetirementWatch.start(on_retired=pause_scheduler, on_restored=resume_scheduler)
+...  # serve
+if watch is not None:
+    await watch.close()
+```
+
+- **Work in flight** is each request and job run while it runs, and every task either
+  starts, at any depth, until it ends: the task factory `RetirementWatch.start` installs
+  reads the mark in the creator's context, and carries it into a `context=` the creator
+  passes. A task started outside work (the lifespan) is not followed. A task that never
+  ends and is started inside work must be created under `lasting()`, or the revision never
+  stops (as before) and the watch logs it by name after 5 minutes.
+- Every minute the watch reads the service's traffic (`run.services.get`, Cloud Run Admin
+  API v2, with the metadata server's token). The revision is **retired** when it has no
+  traffic share, no tag, and a revision with a higher number serves. A revision deployed
+  `--no-traffic`, a tagged preview and a rollback by traffic are never retired.
+- Retired: it calls `on_retired()`, waits until nothing is in flight, reads the traffic
+  once more and, still retired, sends its own process SIGTERM, so the service's usual
+  shutdown runs. While it waits it reads the traffic every minute: serving again (a
+  rollback), it calls `on_restored()` and watches again.
+- Best effort: off Cloud Run (`K_SERVICE` or `K_REVISION` unset) `start` returns None and
+  nothing is followed. A refused read (401, 403, 404) or ten failed reads in a row log a
+  warning and stop watching (restoring first), so the revision stays up as before. The
+  service's identity needs `run.services.get` on its own service (`roles/run.viewer`).
+- Consumers: simpl_api (its scheduler's executor marks job runs; retired, the scheduler
+  pauses) and simpl_ops (its lease guard marks owner jobs).
+
 ## Scraping contracts, object storage and operator notifications
 
 Three small public surfaces back `simpl_scraping`; any consumer may read them.
