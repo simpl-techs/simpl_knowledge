@@ -1,37 +1,47 @@
 ---
 name: git-workflow
-description: Our team's conventions for branches, commits, pull requests, and version bumps. ALWAYS consult before any git branch create/switch, commit, PR, or version change. The version counts merges and is set after the merge by automation, not by the PR; a repo not switched yet still bumps PATCH in every PR, and `simpl-checks ready` says which applies. MINOR/MAJOR only with written justification. Agents must stay on the already-checked-out branch unless the user explicitly approves a new branch in the current turn. Also covers contributors (people outside engineering, team `contributors`), who always go through a PR, and the green/yellow/red risk lanes on their PRs. Also covers what an agent does after a simpl_api merge (Google deploys it; the agent only watches and never starts or retries a deploy).
+description: ALWAYS consult before editing a repo, creating or switching branches, committing, opening a PR or changing a version. Each task requires a new branch and a new pull request. Ask before reusing either. Use `simpl-checks ready` to see whether automation sets the version after merge or the PR bumps PATCH. MINOR/MAJOR require written justification. Covers contributor risk lanes and how to watch the automatic simpl_api deploy after merge without starting or retrying it.
 ---
 
 # Git workflow
 
-## Agents: branches (HARD RULE; overrides any plan, flow or skill that says "create a branch")
+## Agents must create a new branch and a new PR for each task
 
-- Work on the checked-out branch (`git branch --show-current`). Do not create a branch by any means (`checkout -b`, `switch -c`, `git branch <name>`), switch branches, push a new branch, or list "create a branch" as an agent step in a plan.
-- A branch would help? Propose name and base (`dev` when the repo has one, else `main`; the user may prefer `main`) and wait for an explicit yes in the current turn ("ok create it", "fai il branch"). Approving a plan, "implement the plan", or a plan that names a branch is not a yes. No or no answer: stay on the current branch and do the work there.
-- The user drives branch creation, PRs and merges. Why: the working tree often holds their concurrent in-progress work; agent branches pile up, confuse context and hide what the user is doing.
+This applies in every repo you change, even for one-line fixes, docs and tests. Only the user can choose to reuse work for a new task.
+
+1. Before editing, check local branches (`git branch --list`), live remote branches (`git ls-remote --heads origin`) and all open PRs, including drafts and forks. Check the scope of any potential match. To list every page, run
+
+   ```bash
+   gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' --jq '.[] | [.html_url, .head.label, .title] | @tsv'
+   ```
+
+2. **No match** — create a new branch from the latest base before editing. Open a new PR against that base when ready. Do both without waiting for a separate request.
+3. **A branch or PR fits** — name the branch, link the PR if any and explain why it fits. Ask “Should I continue there or create a new branch and a new PR?” Wait for an explicit choice before creating a branch, switching or editing. Silence and the current checkout never imply permission.
+4. If the user chooses new, follow step 2. If they choose reuse, work on the selected branch and update its open PR. If it has no open PR, open a new one.
+
+Keep fixes from review or CI on the same task's branch and PR. For a new task, start at step 1 even if the previous PR is still open.
 
 ## Agents: start from the latest code (every repo, before any change)
 
 - Before the first edit in a repo, and before reading one to answer how it works, run `git fetch origin` and check `git status -sb` (it shows `behind N`). Local checkouts go stale fast: on 2026-10-19 a `simpl_knowledge` checkout was 189 commits behind `main`.
-- Clean tree on the base or your own work branch: `git pull --ff-only` (base) or `git pull --rebase` (your branch) before editing.
-- Tree with changes you did not make, or a branch that is not yours (another session's work): do not pull, stash or switch over it. Work in a new worktree cut from the fresh base, `git worktree add --detach <path> origin/<base>`, and say so.
+- On a clean base, run `git pull --ff-only`. On your own branch chosen for reuse, run `git pull --rebase` if it tracks a remote branch.
+- If the checkout has someone else's changes or belongs to another session, leave it untouched. For a new branch, use a separate worktree (`git worktree add --no-track -b <branch> <path> origin/<base>`) and say so. For reuse, coordinate with the user before editing a branch in use elsewhere.
 - Repos you only read for context (a library, the API behind a page) need the same fetch, or you describe code that is no longer there.
 - Before a commit, push or PR: fetch again and rebase on the base if it moved.
 
-## Agents: commit and push
+## Agents commit, push and open the PR
 
-- Default: edit files, summarize what changed and which files, stop. No `git add`/`git commit`/`git push`, not even for one-line fixes; the user reviews and commits.
-- Only when the user says so in the current turn ("committa", "pusha", "fai il commit", "commit this", "push it"). An earlier approval does not cover later edits.
-- Why: the working tree often holds concurrent, unrelated work (untracked files, half-finished skills, edits under review); an agent commit bundles it, is hard to untangle and breaks the version-bump discipline.
+- Stage only this task's changes, inspect `git diff --cached` and commit. Follow `change-loop` for checks and review before pushing.
+- Push the work branch, open or update the PR as chosen above and give the user its link. Opening a PR grants no permission to merge or promote it.
 - Commit messages may end with a `Co-Authored-By: Claude …` trailer. No other generated-by lines (e.g. "🤖 Generated with Claude Code").
 - Never invent Linear or GitHub issue ids in commits or PR bodies.
 
 ## Branches and flow
 
 - `main`: production, protected. `dev`: integration, cut from `main`. `staging`: pre-prod in repos with a longer release flow, cut from `dev`.
-- Work branches: `<type>/<short-slug>`, with the Linear id first in the slug when the work has an issue (`bug/eng-855-discarded-draft`), so Linear links the branch. Base: `dev` by default when the repo has one, else `main`; some developers branch from `main` directly, so agents confirm the base with the user. Never from another work branch. Types: `feature/`, `bug/` (non-urgent fix), `hotfix/` (urgent production fix), `chore/`, `docs/`, `refactor/`, `test/`. Not `feat/foo` (full `feature/`), `alice-work`, `branch2`.
-- Flow (humans only; an agent may create the branch after approval, never open, merge or promote PRs on its own): `git checkout dev && git pull` (or `main`, see above), `git checkout -b feature/<slug>`, PR to the base, merge after review, then promote `dev` → `main` (simple repos) or `dev` → `staging`, validate, `staging` → `main`.
+- Use `<type>/<short-slug>` with the Linear id first when there is one (`bug/eng-855-discarded-draft`). Use `feature/`, `bug/` (non-urgent fix), `hotfix/` (urgent production fix), `chore/`, `docs/`, `refactor/` or `test/`.
+- Use `dev` as the base when it exists, otherwise `main`. The user may choose `main` as the base even when `dev` exists. Never branch from another work branch.
+- After review and merge, the release flow is `dev` → `main` in simple repos or `dev` → `staging`, validation, then `staging` → `main`.
 - `hotfix/` may branch from `main`; after merging into `main`, merge back into `dev` (and `staging` if it exists) to keep history aligned.
 - No force-push to shared branches (`main`, `dev`, `staging`, release branches). No direct commits to them: always a PR, in `simpl_knowledge` too (since 2026-12-09; from 2026-09-24 its changes went straight to `main`). There only the automated pushes land on `main` directly: a library's `SKILL.md` sync, already reviewed in that library's PR, and the regenerated Cursor rules. A `simpl_knowledge` PR bumps the plugin version and passes `scripts/ci/validate-agent-infra.sh` and `node --test tests/*.test.js`, which its CI runs again. Do not amend a commit already pushed to a shared branch without flagging it to reviewers.
 

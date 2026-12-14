@@ -91,7 +91,7 @@ An open `main-broken` issue means main fails that test for everyone: every PR th
 - **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
 - **The stop condition is facts.** `simpl/checks` passing ends the loop. The notes in lanes' comment and the reviewer's findings are advice: act on the ones you agree with, never loop on them.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
-- **Any agent can pick up any PR.** Start from `simpl-checks pr N --json`: the same facts the author's agent had.
+- **Picking up an existing PR.** Read `simpl-checks pr N --json` for the same facts the author's agent had. Follow `git-workflow` for the user's choice before reusing it for a new task.
 
 ## Hooks (Claude Code)
 
