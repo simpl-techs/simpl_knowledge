@@ -7959,8 +7959,26 @@ table, a version or SQL.
   fall back to. An interactive reader answers 503 on `QueryUnavailableError`; a batch
   step retries. The service is its own repository, simpl-techs/simpl_seek: the engine,
   the local mirror and the app live there. simpl_core gives what it and the readers
-  share: the contract, the wire, the client, and the datasets served by kind
-  (`search.served.SERVED`, versions from the active `row_store.dataset_configs` rows).
+  share: the contract, the wire, the client, and what the rows ask to serve
+  (`search.served.asked_datasets`, below).
+- **What seek serves is data** (`docs/row-store-one-declaration-design.md`, 4.3). A
+  dataset is served when its `active` row of `row_store.dataset_configs` has
+  `params.serving`, an object of search settings (`ServingSettings`: `probes`,
+  `rescore`, `full_rescore`, each defaulting to `DEFAULT_*`; `standby: true` on a
+  `maintained` version holds it ready beside the one answering; `in_place: true` swaps
+  as before, the name moved at once). Its spec and owner column come from its version's
+  declaration (`row_store.dataset_versions`), so a newly served dataset needs no
+  release. `params.serving: false` on the `active` row, or an `off` row with no
+  `active` one, stops it; anything else (a row missing, an `active` row without
+  `params.serving`) changes nothing for a name served now. `asked_datasets(listed)`
+  reads it per name (`AskedDataset`: `active`, `standby`, `stopped`, `in_place`,
+  `unserved`). Until every served row has `params.serving` and every version a
+  declaration, a stored `active` row of a kind `search.served.SERVED` declares is
+  served from that code. A served kind whose declaration has no owner column takes
+  `SERVED`'s. Migration
+  `20261211130000_row_store_serving_params.sql` sets `params.serving: {}` on the
+  `active` rows of those kinds. `ServedTable` says each table's `state` (`serving`,
+  `standby`, `preparing`, `retiring`), `wanted_version`, `waiting_for` and `since`.
   The kinds' readers are `search.index.row_search.RowStoreSearcher` and the kinds'
   `RowStore*Search` classes (posts, landing pages, website facts), each query scored at
   its kind's `QUERY_DIMS`.
