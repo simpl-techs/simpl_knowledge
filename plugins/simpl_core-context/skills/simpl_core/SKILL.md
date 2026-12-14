@@ -9190,13 +9190,19 @@ like any other, and the page keeps the members' documents at read time.
 from simpl_core.graphia.event_graph import EventGraphs
 from simpl_core.search.graphia_sources import ActiveCopies
 
-graphs = EventGraphs(db, config=RowStoreConfig.from_env(), queries=row_store_queries,
-                     served_copies=ActiveCopies(db))  # one per request: it holds a LogReads
+graphs = EventGraphs(db, queries=row_store_queries,
+                     served_copies=ActiveCopies(db))  # every log read through the query service
 events = await graphs.events()                            # [Event], members named
 found = await graphs.member_graph("<event>", "lead:<id>")  # MemberGraphResponse | None
 passage = await graphs.document("p:<id>")                  # DocumentPassage | None
 ```
 
+- **The log through the query service** (`log.ServedLogReads`): the page never opens
+  Graphia's tables in its process (three graphs at once, each loading the tables' indexes
+  for itself, took simpl_api's 4 GiB down, 14/12/2026). The six log datasets are served
+  by `params.serving` on their `active` rows. A source's documents are found by the
+  runs' `source_key` (the service's filters have no `or` of key ranges); each table is
+  read at the version the service holds, not as one pinned set.
 - **A member's sources** (`event_sources.EventSources`) come from the query service, one
   `rows` read per kind for the whole event: a lead's profile `l:`, positions `e:` and
   posts `p:` (by `author_lead_id`: a person's post has no company); a company's posts
