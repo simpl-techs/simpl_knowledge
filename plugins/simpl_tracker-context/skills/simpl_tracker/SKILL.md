@@ -501,6 +501,16 @@ stores, as a read, and makes `load_gcp_billing_day` (same arguments and result) 
 rewrite of a reload that would change nothing. Its `_rollback.sql` puts back both
 functions as before and drops the read.
 
+`migrations/20261214150000_cost_jobs_past_the_request_timeout.sql` (one transaction, the
+same way) is applied after `20261126170000`, and again after any later run of it, of
+`20261126150000` or of `20261117120000_routing_cost_tracking.sql`. Same arguments and
+results: `billed_llm_calls` reads the day's billed calls from their ledger rows instead of
+each receipt, and `calibrate_llm_prices`, `quote_price_calibration` and
+`load_gcp_billing_day` carry `SET statement_timeout = '60s'`, which PostgREST applies to
+the request that calls them, so the cost flow's calibration and Google bill load are no
+longer cancelled at 8 s. Its `_rollback.sql` puts back the receipt read and resets the
+three settings.
+
 `cost_tracking.llm_token_prices` is the read for routing: one row per `provider`,
 `model` and `upstream_tag` with a token price open today at the provider's current tier,
 columns `input_usd_per_token`, `cache_read_usd_per_token`, `cache_write_usd_per_token`,
