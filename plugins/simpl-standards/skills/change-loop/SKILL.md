@@ -13,6 +13,12 @@ code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─�
 
 The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
 
+## Progress through production
+
+- From the start of a code change, keep separate steps for testing the change, opening the PR, confirming the merge and verifying the release in production. Use the chat's built-in delivery steps when provided. Listing a step gives no permission to perform it.
+- Track every required PR. Keep the merge step open until they all merge. Keep the last step open until you verify the changed behaviour on the live version and record what you observed. A passing build or a merge alone proves neither.
+- If the user limits the work to a local change, say where it stopped and leave the release pending. Questions about existing code that require no edits need only the steps for the answer.
+
 ## Before every push
 
 - Run `simpl-checks ready` in the repository. It fetches the default branch and works on the working copy as it is, untracked files included: the checks CI runs that need no CI run, ruff on the lines you added (CI's `lint` job), the other open PRs when the diff adds a migration or changes `pyproject.toml`, and the tests the change selects.
