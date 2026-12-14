@@ -7531,8 +7531,10 @@ await posts.build_index("vector")            # sections of a declared vector or 
   type, a column a spec refuses, or a table recorded outside the store's root: such a
   table needs a kind in code. A found dataset is for maintenance only: never `ensure` it
   (its `spec_hash` is not the writer's) and never commit to it. `backup.tables_to_snapshot`
-  (`unconfigured=True`) snapshots every one of them nightly. A new dataset therefore needs
-  no config row to be kept; an `off` row stops both. "As found" is for tables no
+  reads the list (`RowStoreCatalog.datasets`): every written table of a version with one
+  of its statuses, the defaults included with `unconfigured=True` (a table with no
+  closed commit holds no row and is not listed), so it snapshots every one nightly. A new
+  dataset therefore needs no config row to be kept; an `off` row stops both. "As found" is for tables no
   `ensure()` declared yet (writers on a release from before the declarations).
 - **A spec may declare columns the store computes itself** (`DatasetSpec(computed=...)`):
   `NarrowedVector("vector", 512)` is the row's vector cut to its first 512 components and
