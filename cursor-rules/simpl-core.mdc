@@ -5486,6 +5486,13 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
       refuses a customer that is live.
     - `sales.switch_customer_back(customer)` removes both pins and puts the active scope
       back in shadow; the emitter withdraws the live directives on its next run.
+    - `sales.start_new_customer_on_strategy(customer, by)` (migration `20261214210000`):
+      switches a new customer to the `outreach_root` and `voice_profile_root` versions most
+      other customers are pinned to (on a tie, the one pinned last), and returns true. The
+      versions are read from the pins and kept nowhere else, so a pin move or a rollback of
+      the switched customers moves where new customers start; a lone canary pin does not.
+      While no other customer is pinned it changes nothing and returns false: new customers
+      then start unpinned, on the old walk. simpl_api's admin customer creation calls it.
     - Prefect schedules are invisible to SQL: the planner, fact scan, intake, directive
       reconcile and outcomes jobs are checked before the switch.
   - *No holdout, no draw* (0.8.695): every unit is planned, and a turn writes the first
