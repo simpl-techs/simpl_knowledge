@@ -9217,7 +9217,13 @@ passage = await graphs.document("p:<id>")                  # DocumentPassage | N
   document's author). Then the other members: a unit at distance 1 that crosses authors
   and that another member's document names brings that author in at distance 2, by the
   fact's relation or a `NAMES` edge, one fact per author, 10 authors a unit at most.
-- **Cost.** Every read goes through `doc_key`, sources in batches of 100 (one filter over
+  Last, documents by anyone (in the event or not) whose facts name one of the member's
+  units that crosses authors: the role rows on the `unit_id` index (5,000 at most), the
+  200 newest documents' current runs, and only the facts naming the member, their units
+  and authors at distance 1. Identity is not read: its new service does not answer for
+  Graphia's units yet, so a document naming the member under a unit of its own (a name,
+  not `lead:<id>` / `company:<id>`) is not found.
+- **Cost.** Every read goes through `doc_key` or `unit_id`, sources in batches of 100 (one filter over
   about a thousand source ranges fails in Lance), 8 reads at once; the member's and the
   others' documents are read at once. About 12 s for a member of a 36-member event,
   read from a laptop.
