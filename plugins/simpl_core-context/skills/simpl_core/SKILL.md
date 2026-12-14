@@ -9174,6 +9174,46 @@ facts, roles = await reads.facts(runs), await reads.roles(runs)
   refused. A run whose fingerprint is not loaded raises `LookupError`
   (`log.ontology_of`): reload after a new version is registered.
 
+### Event graph (`graphia.event_graph`)
+
+The event page's reads, for simpl_api's admin routes. An event is a row of
+`knowledge_graph.graph_explorer_cohorts` (name, description, `lead_ids`, `company_ids`,
+written by hand). Nothing is extracted per event: Graphia extracts the members' sources
+like any other, and the page keeps the members' documents at read time.
+
+```python
+from simpl_core.graphia.event_graph import EventGraphs
+from simpl_core.search.graphia_sources import ActiveCopies
+
+graphs = EventGraphs(db, config=RowStoreConfig.from_env(), queries=row_store_queries,
+                     served_copies=ActiveCopies(db))  # one per request: it holds a LogReads
+events = await graphs.events()                            # [Event], members named
+found = await graphs.member_graph("<event>", "lead:<id>")  # MemberGraphResponse | None
+passage = await graphs.document("p:<id>")                  # DocumentPassage | None
+```
+
+- **A member's sources** (`event_sources.EventSources`) come from the query service, one
+  `rows` read per kind for the whole event: a lead's profile `l:`, positions `e:` and
+  posts `p:` (by `author_lead_id`: a person's post has no company); a company's posts
+  `p:`, articles `a:`, job offers `j:` (the newest 50 of each kind) and its site
+  `h:<host>`. A kind cut is named in `MemberSources.capped`; a read cut at its page cap
+  names the kind for every member it was read for.
+- **A member's graph** (`member_graph.member_graph`): its own documents (at most 400, a
+  site's pages last) with every unit they name; the member's units (keyed `lead:<id>` /
+  `company:<id>`; when none is, the authors of its documents: an article's outlet,
+  `host:<host>` for a shared site) at distance 0, the rest at 1 or 2 (a fact naming the member links its
+  units to the member; one naming no unit of the member links its units to its
+  document's author). Then the other members: a unit at distance 1 that crosses authors
+  and that another member's document names brings that author in at distance 2, by the
+  fact's relation or a `NAMES` edge, one fact per author, 10 authors a unit at most.
+- **Cost.** Every read goes through `doc_key`, sources in batches of 100 (one filter over
+  about a thousand source ranges fails in Lance), 8 reads at once; the member's and the
+  others' documents are read at once. About 12 s for a member of a 36-member event,
+  read from a laptop.
+- **DTOs** (`graphia.models`): `Graph` (nodes, edges, facts, documents; coherent by
+  construction), `MemberGraph` (distances, units, document counts, `MemberTruncation`),
+  `DocumentPassage`, `Event`, `EventMember`. Offsets are code points.
+
 ### Operator notifications
 
 `simpl_core.observability.TrackerOperatorNotifier` delivers `OperatorEvent`s to
