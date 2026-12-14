@@ -16,7 +16,7 @@
 
 ## Session conventions
 
-- Branches: base `dev` when the repo has one, else `main` (confirm with the user); prefixes `feature/`, `bug/`, `hotfix/`, `chore/`, `docs/`, `refactor/`, `test/`. See `git-workflow`.
+- Follow `git-workflow` before editing. Create a new branch and PR for each task. Ask before reusing either.
 - Conventional Commits for commit messages. See `git-workflow` skill.
 - Every PR bumps the version (PATCH by default; MINOR/MAJOR need a written justification in the PR). See `git-workflow` → *Versions*.
 - Run `make check` before pushing.
