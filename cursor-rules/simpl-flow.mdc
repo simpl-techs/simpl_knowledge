@@ -278,6 +278,24 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   simpl_api marked `checking` in `opportunity.icp_company_verdict`, migration 119) and
   `customer_id` (cost attribution). It runs the nightly verification on them, assigns
   nothing, and writes each verdict (`pass`, `reject`, `skipped`) with its reason.
+- `gcp_preview_icp_target_flow` (no schedule, started by simpl_api's customer chat,
+  ENG-1520) computes an ICP's target for a planned change of its filters: parameter
+  `preview_id`, a row simpl_api queued in `opportunity.icp_target_preview` (migration
+  241) with the ICP's filter rows as the change leaves them (`filters` NULL: the ICP as
+  it is). It runs the nightly matcher (`IcpCompanyMatcher`) with the planned rows and
+  its writes collected (`matching/icp_match/preview.py`), so nothing is written to the
+  ICP, its filters or `icp_company_matches`, and writes back the companies before and
+  after, the counts added and dropped, a sample of each, and the matcher's warnings.
+  With a planned change both sides are computed in the run, on the same data (a stored
+  target can be weeks old); with none, the count is the ICP's current target when
+  `WishlistMatchingStrategy.needs_target_build` says it is up to date, otherwise computed.
+  A switched-off ICP is matched as if on (`refresh_icp_matches(match_inactive=True)`): an
+  ICP built from a request stays off until reviewed. A filter set with no enabled
+  filter has no target, as in the nightly run (0 companies and a warning; the matcher is
+  never run on it). A row whose ICP's filters changed after it was requested is failed
+  with that reason. It claims only a `queued` row and finishes only a `running` one
+  (simpl_api fails rows left open past their window). The deployment runs two at a time and queues the rest (concurrency limit
+  with `ENQUEUE`): each run is a nightly target build on the production database.
 - Flow runs on Compute Engine VMs: work pool `simpl-gce-pool` (type `compute-engine`,
   `simpl_flow.workers.compute_engine`) runs each flow run on its own VM, deleted after
   it; job variables `machine_type`, `spot`, `max_run_hours` replace Cloud Run's `cpu`,
