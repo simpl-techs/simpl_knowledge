@@ -5461,10 +5461,29 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     SQL function (migration `20261207190000`, service role only); `ScopeSettings` has no
     such field:
     - `sales.switch_customer_to_strategy(customer, outreach_version, voice_version, by)`
-      refuses a customer with no active scope, pins it to those `outreach_root` and
-      `voice_profile_root` versions (`customer_config_pin`; an unknown version refuses
-      through the foreign key) and sets `emits_directives` (and `live_since`, kept when
-      already live). Called again, it moves the pins.
+      (migration `20261214180000`) starts the customer's scope when it has no active one
+      (the row `ScopeSettingsService.start` writes with no settings; open units of an
+      ended scope move to it), pins it to those `outreach_root` and `voice_profile_root`
+      versions (`customer_config_pin`; an unknown version refuses through the foreign key)
+      and sets `emits_directives` (and `live_since`, kept when already live). On the call
+      that makes the scope live it cancels the old walk's queue on the connections whose
+      work is the customer's (a lent seat's loaned connections included): `PENDING` and
+      `PENDING_APPROVAL` rows with no directive, plan branch or `plan_step` that invite,
+      message, schedule a follow-up or change target, except replies (`message_type`
+      `response`) and calls. Each records `payload.cancellation` (`reason`
+      `strategy_switch_legacy_queue`, `cancelled_by`, `previous_status`). It returns the
+      rows cancelled. Called again, it moves the pins and cancels nothing.
+    - `sales.cancel_old_walk_stragglers(customer, by)`, for a live customer, once the other
+      worker pool's walks started before the switch have ended: cancels the unplanned
+      invitations, target changes and messages other than a follow-up (`follow_up`,
+      `follow_on`), a reply or a call queued since `live_since`, which a live customer's walk
+      never queues on its own (reason `strategy_switch_old_walk_straggler`). A follow-up the
+      old walk queued in that window stays. Returns the rows cancelled; refuses a customer
+      that is not live.
+    - `sales.restore_old_walk_queue(customer)`, after `switch_customer_back`: puts the rows
+      the two cancelled back in their status before. A row the `journey_log` triggers refuse
+      (an old shape) stays cancelled with a warning naming it. Returns the rows put back;
+      refuses a customer that is live.
     - `sales.switch_customer_back(customer)` removes both pins and puts the active scope
       back in shadow; the emitter withdraws the live directives on its next run.
     - Prefect schedules are invisible to SQL: the planner, fact scan, intake, directive
