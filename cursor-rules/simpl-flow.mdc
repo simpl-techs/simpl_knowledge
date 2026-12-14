@@ -162,6 +162,24 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   table out on purpose (migration 235: the retired kg_* versions 1 to 3 and
   `graphia_extractions` v1). A run that names datasets maintains none as found. Kill
   switch: the parameter `unconfigured: false` on the deployment, no deploy.
+  From simpl_core's declarations (simpl_core#952, `docs/row-store-one-declaration-design.md`
+  phase 2) maintenance and the consolidation read the row store's list
+  (`RowStoreCatalog.datasets`, `listed_inputs`, `named_plan`): each configured version
+  under its declaration (`row_store.dataset_versions`, the spec its writers work from;
+  `DatasetRef.declared`), else its kind's spec in this code; the tables no row names as
+  found, as before. One plan, no switch: after the backfill a configured version's
+  declaration is its code's spec, so what maintenance does is unchanged. The
+  computed-columns run reads the config rows and this code's specs, as before: the
+  columns it adds are the code's. `row_store_declaration_backfill_flow` (by hand, dry
+  run by default) declares every configured, written version from this code's specs
+  with simpl_core `SERVED`'s owner column, through `ensure()`, and reads each back; it
+  declares no table without a row (its writer does, at its next `ensure()`). No deploy
+  order: before simpl_core's migration `20261211120000` (`row_store.dataset_versions`)
+  the list holds no declaration, and every version is maintained from this code's spec,
+  as before. A version a newer release declared (a format this code cannot read) is left
+  to that release, quietly (`left_to_newer_release` in the run's summary); the backfill
+  leaves it, and any version its writer declared otherwise, as it is. The lake keeps
+  reading the config rows: a dataset no row names gets no view.
 - **Data lake alerts go to #data-lake** (posts, landing, companies and website facts
   index flows, maintenance, the query service evaluation, graphia v2 and the opportunity
   matcher; `services/run_health.py`,
