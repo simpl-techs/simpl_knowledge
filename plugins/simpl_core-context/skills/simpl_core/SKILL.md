@@ -7476,6 +7476,50 @@ await posts.build_index("vector")            # sections of a declared vector or 
   `COMPACTION_BATCH_BYTES` (16 MiB) of rows at a time, and importing the row store
   caps Lance's read-ahead at `IO_BUFFER_BYTES` (128 MiB, `LANCE_DEFAULT_IO_BUFFER_SIZE`
   unless the process sets it). Each step logs `row_store.maintain_step` as it starts.
+- **Each dataset version is declared once, by its writer** (`row_store.dataset_versions`,
+  migration `20261211120000_row_store_dataset_versions.sql`). `Dataset.ensure()` stores the
+  spec (`DatasetSpec.declaration()`: fields, required, every index with its settings,
+  computed columns, `owner_column`, shard count) the first time, then works from the
+  stored declaration (`dataset.spec`): a writer on an older release drops no index and
+  fills every computed column a newer one declared. A later `ensure()` only adds an index
+  on a column the declaration indexes nowhere and does not list as removed, sets the owner
+  column when there is none, and logs it (`row_store.declaration_grown`, info).
+  Everything else is explicit: `Dataset.redeclare(drop=[...], take=[...], owner_column=...)`
+  (drop records the column as removed, so no older release adds it back), and
+  `Dataset.add_computed_columns()` records the code's computed columns before adding them
+  to the table. A table that already holds a computed column the code declares and the
+  declaration lacks (a computed-columns run of a release from before the declarations
+  added it to the table alone) is worked with that column; the declaration takes it at
+  this release's next computed-columns run. `ShardedDataset.ensure()` declares the
+  version with its shard count, and another count raises `SpecMismatchError`. A sharded
+  version needs a config row or a declaration: while its login cannot declare, one of
+  several shards with no config row is refused, as before the declarations (shard names
+  alone cannot tell 2 shards from the first 2 of 4). A shard (`{name}__sNN`) works from
+  its version's declaration.
+  A version's first declaration is stored only once the code's spec passed the checks
+  (catalog fingerprint, table schema, every shard's): a writer with a wrong spec fails
+  alone and stores nothing. **A writer that logs in with its own database role**
+  (simpl_scraping's `scraping_worker`, `scraping_books`) needs `SELECT, INSERT, UPDATE`
+  on `row_store.dataset_versions` and a row-level security policy for its datasets'
+  base names, as on `row_store.datasets`: `ensure()` reads, inserts and locks its
+  version's row. The repository that owns the role grants it.
+- **A rollout never waits on the declarations.** Whatever is there serves: before the
+  migration, or for a login its grant has not reached yet, the catalog reads no
+  declaration and `declare()` returns None (it asks Postgres first:
+  `row_store.catalog.declarations_not_there_yet`, info, once a process), so the list holds
+  every version undeclared and each writer works from its code, as before the
+  declarations. A declaration in a format this code cannot read (a newer release's) is
+  left as it is, and the writer works from its code (`row_store.declaration_newer`,
+  info). No deploy order is needed between core, its migration and the grants.
+- **One list for every consumer: `RowStoreCatalog.datasets(tables=True, root_uri=None)`**
+  returns a `ListedDataset` per dataset version (declared, configured or written):
+  `kind`, `status`, `shards`, `dims`, `params`, `configured`, `declaration` (`spec()`), and
+  with `tables` the `RegisteredTable`s written under it with their last commits. A version
+  with no config row gets the default: `maintained`, kind = its name; `active` when it is
+  the newest version of a dataset no config row names and whose name no row uses as a kind.
+  `root_uri` leaves out versions with a table under another root. The query service asks
+  with `tables=False` (its login reads declarations and configs only).
+  `active_dataset_config(kind)` answers from it, defaults included.
 - **Every written table is maintained and backed up by default**, with or without a
   `row_store.dataset_configs` row. `RowStoreCatalog.unconfigured_tables(written_since=)`
   lists the written tables no config row names (a shard counts as its version's; an `off`
@@ -7487,8 +7531,8 @@ await posts.build_index("vector")            # sections of a declared vector or 
   table needs a kind in code. A found dataset is for maintenance only: never `ensure` it
   (its `spec_hash` is not the writer's) and never commit to it. `backup.tables_to_snapshot`
   (`unconfigured=True`) snapshots every one of them nightly. A new dataset therefore needs
-  no config row to be kept; it needs one, and a kind in code, for a vector index,
-  settings, a sweep or serving, and an `off` row stops both.
+  no config row to be kept; an `off` row stops both. "As found" is for tables no
+  `ensure()` declared yet (writers on a release from before the declarations).
 - **A spec may declare columns the store computes itself** (`DatasetSpec(computed=...)`):
   `NarrowedVector("vector", 512)` is the row's vector cut to its first 512 components and
   re-normalised (column `vector_512`), `HasValue("company_id", "has_company")` whether a
@@ -7585,9 +7629,10 @@ await posts.build_index("vector")            # sections of a declared vector or 
   - `status` is `active` (written by its kind's runs and maintained; one per kind),
     `maintained` (maintained only: a version being built, or the one just replaced) or
     `off`.
-  - `RowStoreCatalog.dataset_configs(kind=None, statuses=("active", "maintained"))` and
-    `active_dataset_config(kind)` return `DatasetConfig`s. `config.section("index")` is
-    one section's settings; the reader checks their keys.
+  - `RowStoreCatalog.dataset_configs(kind=None, statuses=("active", "maintained"))`
+    returns the stored rows; `active_dataset_config(kind)` answers from the one list
+    (`datasets`), so a dataset with no row at all is its own kind's default `active`.
+    `config.section("index")` is one section's settings; the reader checks their keys.
   - Adding a dataset, moving a kind to a new version or changing a setting is an
     `INSERT`/`UPDATE`, picked up by the next run, with no deployment.
 - **A reader without the spec opens the table by name.** `StoredTable(config,
@@ -7904,8 +7949,10 @@ table, a version or SQL.
   `walk_pages` reads one request's pages (a `rows` walk).
 - **The service's database role**: `simpl_seek_reader`
   (`migrations/20261123100000_row_store_seek_reader_role.sql`) reads
-  `row_store.dataset_configs` and nothing else, through a row-level security rule of its
-  own; a maintainer gives it its login and password by hand.
+  `row_store.dataset_configs` and `row_store.dataset_versions`
+  (`20261211120000_row_store_dataset_versions.sql`) and nothing else, through a
+  row-level security rule of its own; a maintainer gives it its login and password by
+  hand.
 - **The service is the only system for these searches**: there is no other backend to
   fall back to. An interactive reader answers 503 on `QueryUnavailableError`; a batch
   step retries. The service is its own repository, simpl-techs/simpl_seek: the engine,
