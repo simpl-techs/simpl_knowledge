@@ -9033,7 +9033,12 @@ await indexer.run_batch(batch_size=500, run_id=run_id)
   returns the table, or None for an earlier version). Every data column under its
   Postgres name; JSON as canonical text; an integer key zero-padded to 19 digits.
   `source_tables.SourceTable` / `LeadRowsTable` + `copy_of` declare a copy from its
-  columns alone. A copy may pair a change cursor with a walk.
+  columns alone; `changed_column=` + `key_sweep=True` make either a change cursor with a
+  key sweep (a lead's rows swept a whole lead at a time), and the change column is read
+  even when it is not one of the copied columns (bookkeeping a trigger stamps for the
+  copy). A copy may pair a change cursor with a walk. Since simpl_flow migration 240 every
+  lead table, `company_reviews` and `company_crustdata` are followed this way; only
+  `locations`, `scraping_pages` and `website_technology` are walked.
   `website_technology` (0.8.667) copies `sales.website_technology` whole, every column,
   key `host|technology`, served with owner `host`: a group walk
   (`source_tables.GroupRowsTable`, `CopiedTable.group_column` / `groups_after` /
