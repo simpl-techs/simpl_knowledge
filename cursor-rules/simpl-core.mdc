@@ -541,19 +541,21 @@ a provider's model offered under two canonical names, a bucket with no tier or a
 one, a tier naming a model the catalog does not list, and a model named twice in one
 bucket, with `ModelCatalogError`; the key `model_catalog` holds catalog versions only.
 The catalog simpl_core ships is
-`src/simpl_core/agent_framework/model_routing/model_catalog.yaml` (version 3: the models
+`src/simpl_core/agent_framework/model_routing/model_catalog.yaml` (version 4: the models
 outreach names, `deepseek-v4.1-flash` on DeepSeek and on OpenRouter as
 `deepseek/deepseek-v4.1-flash-1017`, `glm-5.3-flash` and `glm-5.3` on OpenRouter,
-`gpt-6.1-sol` and `gpt-6-luna` on OpenAI and OpenRouter, Cheaper Inference ids blank,
+`gpt-6.1-sol` and `gpt-6-luna` on OpenAI and OpenRouter, `gpt-6-luna-pro` on OpenRouter,
+Cheaper Inference ids blank,
 first-party ZDR unset, every precision from fp4 up routable and int4 only for an agent
-cleared for it, and the buckets above). Its seed, step `seed_model_catalog_3` of
-`migrations/20261127_offering_listed_speed_and_model_catalog_3.sql`, registers version 3
-with parent 1 and activates it only while version 1 is the active one. A new version is a seed:
+cleared for it, and the buckets above). Its latest seed,
+`migrations/20261215_seed_model_catalog_4.sql`, registers version 4
+with parent 3 and activates it only while version 3 is the active one (version 3 is
+seeded by step `seed_model_catalog_3` of `migrations/20261127_offering_listed_speed_and_model_catalog_3.sql`). A new version is a seed:
 
 ```bash
 simpl_core af_config_migrate --yaml src/simpl_core/agent_framework/model_routing/model_catalog.yaml \
   --dest migrations/ --config-key model_catalog --config-kind model_catalog \
-  --version 4 --parent 3 --prefix <migration number> --summary "..." --activate
+  --version 5 --parent 4 --prefix <migration number> --summary "..." --activate
 ```
 
 The adaptive LLM routing migration, `migrations/20261111_adaptive_llm_routing.sql`, holds every
