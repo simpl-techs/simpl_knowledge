@@ -233,6 +233,14 @@ describe('Claude always-on context', () => {
     const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
     assert.match(context, /^\[simpl_knowledge always-on context\]\n\n# Candor\n[\s\S]*Disagree, then follow/);
     assert.doesNotMatch(context, /^name: candor/m);
+    // Model keys reach every session, chats included, before the coding block.
+    // The rule is the doppler skill's own text, so the two cannot drift.
+    const doppler = fs.readFileSync(path.join(root, 'plugins/simpl-standards/skills/doppler/SKILL.md'), 'utf8');
+    const rule = doppler.match(/^## Model keys[^\n]*\n([\s\S]*?)\nMaintainers:/m)[1].trim();
+    assert.ok(rule.includes('--config dev') && rule.includes('Nebius and AssemblyAI'));
+    assert.ok(context.includes(`# Model keys in every session\n\n${rule}\n`));
+    assert.ok(context.indexOf('# Model keys in every session') < context.indexOf('# simpl standards in coding sessions'));
+    assert.doesNotMatch(context, /set-secret\.sh/);
     assert.match(context, /before you start \(Skill tool\): `agent-disclosure`, `coding-standards`\./);
     for (const name of lists.coding_on_demand) assert.ok(context.includes(`\`${name}\``), name);
     // Async hook output reaches the session after the first turn.
