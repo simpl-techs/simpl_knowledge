@@ -9811,7 +9811,10 @@ Three readers on an asyncpg connection ride on the operating snapshot
 
 - `account_operating_model.how_this_account_runs(conn, user_id=…, customer_id=…,
   outreach_prefs=…)` → `how_this_account_runs`: the customer's billing model
-  (`sales.customer_subscription`), managed engagement, the seller's `auto_approval`
+  (`sales.customer_subscription`) and, on pay per call and only for owners, billing
+  admins and managers (`AMOUNT_ROLES`, as the app shows amounts; `prices_shown`), the
+  default call price and each active ICP's `call_price_cents` (`icp_call_prices`, what
+  billing charges first), managed engagement, the seller's `auto_approval`
   setting, who approved, edited and rejected this seller's drafts in 14 days (from
   `user.action.*` events: `via = managed` is SimpL staff in Operations; otherwise the
   actor is the seller, a teammate, or someone outside the customer), and the approval
