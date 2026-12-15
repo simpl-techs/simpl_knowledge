@@ -4898,11 +4898,13 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `target_lead_id` is `bad_target`; `plan_branch.target_role` is never written, and the
   `new_person_discovery` play is retired, migration
   `20261130130000_strategy_retire_new_person_discovery.sql`). The planner finds people by
-  searching the company inside its turn: `strategy_search_people(roles)`
-  (`services.strategy.turn_searches`; no roles reads the company's members with no keyword,
-  the first page of its People tab through `list_company_people` as autopilot does, stored
-  as `people_reads.MEMBERS_KEYWORD` = "company people page"; or up to three short role words
-  per call), offered when
+  searching the company inside its turn: `strategy_search_people(roles, names)`
+  (`services.strategy.turn_searches`; no roles and no names reads the company's members with
+  no keyword, the first page of its People tab through `list_company_people` as autopilot
+  does, stored as `people_reads.MEMBERS_KEYWORD` = "company people page"; or up to three
+  keywords per call, `MAX_KEYWORDS_PER_CALL`: short role words, and the names of people
+  someone named, a referral, searched on the tab as they were written and stored as keywords
+  like a role), offered when
   the turn runs with a searcher (`run_planning(..., searcher=TurnPeopleSearch(operations=
   DatabaseLinkedInOperations(db)))`, `planner_tools.TurnPeopleSearch`, wait 2 minutes). It
   reserves one `people_search` of the turn's three and searches at once on one of the
