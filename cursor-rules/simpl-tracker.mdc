@@ -529,9 +529,12 @@ their Markdown pricing pages and syncs the models called direct into `provider_p
 model-level: OpenAI's `gpt-6.1-sol` and `gpt-6-luna` (`standard`; input, cache read,
 30-minute cache write and output, short context) and DeepSeek's `deepseek-flash`
 (`off_peak` and `peak`; input, cache read, output), with `source = 'sync:openai'` or
-`'sync:deepseek'` and the sync date as `source_version`. Any other OpenAI or DeepSeek
-model keeps its hand-entered rows; a new one is an entry in its page's `models` in
-`simpl_tracker.pricing.pages`.
+`'sync:deepseek'` and the sync date as `source_version`. In addition to these required models, the sync
+checks the provider's requested models over 30 days for missing model-level
+prices. Router additions from this source are checked again, including price jumps. It prices only exact names with complete
+rates. A missing extra model is reported separately and keeps its holds. Additional
+manual prices stay manual. Explicit provider amounts, including zero, stay final and
+are excluded from the missing-pricing alert after migration `20261215101315`.
 
 ```bash
 doppler run --config dev -- python -m simpl_tracker.jobs.pricing_pages [--provider openai|deepseek] [--accept-jumps] --apply
