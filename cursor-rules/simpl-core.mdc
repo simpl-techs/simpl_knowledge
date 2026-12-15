@@ -5419,7 +5419,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   attempt and an invite's timer open from `executed_at` (only before
   `sales_outreach.step_receipt` exists does a branch open from its first directive's
   opening). The continue timer goes on to the next step only when the current one's move
-  happened (`step_receipts.current_step_runs`); otherwise it asks the planner once per step,
+  happened (`step_receipts.current_step_runs`, which follows a carried branch's rebound
+  directive to its receipts); otherwise it asks the planner once per step,
   and the plan check lets a branch whose step cannot run any more change inside its window;
   `not_executed`,
   `refused_at_recheck` and `failed` admit a `step` envelope with the outcome and reason,
