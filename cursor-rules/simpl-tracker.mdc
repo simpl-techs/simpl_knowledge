@@ -536,10 +536,12 @@ model-level: OpenAI's `gpt-6.1-sol` and `gpt-6-luna` (`standard`; input, cache r
 30-minute cache write and output, short context) and DeepSeek's `deepseek-flash`
 (`off_peak` and `peak`; input, cache read, output), with `source = 'sync:openai'` or
 `'sync:deepseek'` and the sync date as `source_version`. In addition to these required models, the sync
-checks the provider's requested models over 30 days for missing model-level
-prices. Router additions from this source are checked again, including price jumps. It prices only exact names with complete
-rates. A missing extra model is reported separately and keeps its holds. Additional
-manual prices stay manual. Explicit provider amounts, including zero, stay final and
+reads by exact name every other model the book prices (a price entered by hand
+included) and the provider's models requested over 30 days; a page price that differs
+replaces the open one through the price holds. OpenAI's older models are read from the
+section's `Input` / `Cached input` / `Output` table, with no cache write. A priced model
+the page does not list keeps its price; a requested one with no price is reported and
+keeps its holds. Explicit provider amounts, including zero, stay final and
 are excluded from the missing-pricing alert after migration `20261215101315`.
 
 ```bash
