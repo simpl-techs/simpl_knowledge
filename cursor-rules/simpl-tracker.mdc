@@ -447,7 +447,13 @@ each only when listed and parsable. A changed tag opens from the day of the sync
 closes only that tag's rows (`replace_model_pricing(..., p_upstream_tag)`); an unchanged
 one is not rewritten. A model whose endpoints cannot be read keeps its last prices and is
 reported through `report_tracking_gap` (with `--apply`); a model OpenRouter does not list
-and that has no upstream price is only printed. A price jump, a new endpoint or component priced at 0
+and that has no upstream price is only printed. It also keeps each model's list price, the `pricing` OpenRouter's catalogue shows for it
+(`GET /api/v1/models`, read once per run), as the model's model-level rows (`upstream_tag =
+''`), under the same source, version and price jump hold. They price a call with no tag or a
+tag without rows: a script or service that calls OpenRouter without the router. A
+model-level price entered by hand is replaced when the list price differs; a model the
+catalogue does not list keeps its model-level rows, and when the catalogue cannot be read
+every model keeps them and is reported as not read. A price jump, a new endpoint or component priced at 0
 included, is held back until it is accepted (see *Price rows* below). Dry run by default,
 always exits 0. It needs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and the routing
 migration, applied before deploying 0.8.31 (every price sync writes `source`; with
