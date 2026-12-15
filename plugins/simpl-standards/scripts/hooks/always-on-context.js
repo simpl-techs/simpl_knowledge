@@ -31,6 +31,20 @@ const bodies = lists.every_session.map((name) =>
 
 const names = (list) => list.map((name) => `\`${name}\``).join(', ');
 
+// Every session, not only coding ones: trying an agent, a prompt or an eval
+// from a chat calls models too, and the doppler skill is opened only for code.
+// The rule is read from the skill (up to its maintainer notes), so it has one source.
+const doppler = fs.readFileSync(path.join(PLUGIN_ROOT, 'skills', 'doppler', 'SKILL.md'), 'utf8');
+const modelKeysRule = doppler.match(/^## Model keys[^\n]*\n([\s\S]*?)\nMaintainers:/m);
+if (!modelKeysRule) throw new Error('doppler SKILL.md: "## Model keys" section with "Maintainers:" not found');
+const modelKeys = [
+  '# Model keys in every session',
+  '',
+  modelKeysRule[1].trim(),
+  '',
+  'Details and maintainer steps: `doppler`, "Model keys".',
+].join('\n');
+
 const coding = [
   '# simpl standards in coding sessions',
   '',
@@ -43,7 +57,7 @@ process.stdout.write(
   `${JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'SessionStart',
-      additionalContext: ['[simpl_knowledge always-on context]', ...bodies, coding].join('\n\n'),
+      additionalContext: ['[simpl_knowledge always-on context]', ...bodies, modelKeys, coding].join('\n\n'),
     },
   })}\n`,
 );
