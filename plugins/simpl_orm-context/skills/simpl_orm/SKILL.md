@@ -73,19 +73,29 @@ connection per scope to Supavisor and ignore every dial below.
 | --- | --- | --- |
 | `pool_min_size` | 10 | asyncpg only — connections kept warm |
 | `pool_max_size` | 20 | both — the ceiling, and what SQLAlchemy retains unless `sqlalchemy_pool_size` is set |
-| `sqlalchemy_pool_size` | unset | SQLAlchemy only — its own ceiling and retained set; unset means `pool_max_size` |
+| `sqlalchemy_pool_size` | unset | SQLAlchemy only — its own ceiling; unset means `pool_max_size` |
 | `pool_timeout` | 30.0 | both — seconds a checkout waits for a free connection |
+| `pool_max_inactive_time` | 300.0 | both — seconds a connection may go unused before it closes; `0` never closes one |
+| `pool_hold_warning_time` | 60.0 | both, every mode — seconds a connection may stay lent before a WARNING names its holder; unset turns it off |
+| `connection_label` | unset | both, every mode — this manager's name in `application_name` (below) |
 
 `pool_min_size` reaches asyncpg alone, because a SQLAlchemy `QueuePool` has no
-floor to set: it opens connections lazily and keeps `pool_size` of them. The
-engine is therefore sized from `pool_max_size` with no overflow, so the ceiling
-is unchanged and every connection under it is retained rather than re-opened.
+floor to set: it opens connections lazily. The engine is sized from
+`pool_max_size` with no overflow, so it never re-opens a connection it could
+have kept.
 
-A process that uses one surface far more than the other sets
-`sqlalchemy_pool_size` below `pool_max_size`: the engine keeps every
-connection it opened up to its size, so an ORM surface used in a few places
-would otherwise hold the raw surface's whole ceiling after one burst. simpl-ops
-runs `pool_max_size=32` with `sqlalchemy_pool_size=8` (ENG-1148).
+Since 0.2.9 both pools give back what they stop using. Each lends the
+connection returned last first, so a process that needed 20 connections in a
+burst and needs 2 now keeps using the same 2, and the other 18 close after
+`pool_max_inactive_time`. asyncpg always did this, down to `pool_min_size`;
+the engine kept every connection it had opened until the process exited, which
+on 2026-12-15 left about 300 of the database's 377 slots open with no query
+running (ENG-1528). The engine keeps no floor: a process idle for longer than
+`pool_max_inactive_time` pays one connect on its next query.
+
+A process that uses one surface far more than the other can still set
+`sqlalchemy_pool_size` below `pool_max_size` to cap the engine's burst.
+simpl-ops runs `pool_max_size=32` with `sqlalchemy_pool_size=8` (ENG-1148).
 
 Lower `pool_timeout` when the caller has a deadline of its own — a lease to
 renew, a request to answer. A checkout that waits past that deadline has
@@ -98,6 +108,42 @@ contention it is queued behind. On the SQLAlchemy side it raises
 with no limit. Treat it as backpressure and shed the work: it is a statement
 about concurrency, not a transient fault, so retrying it in place adds load to
 a pool that is already full.
+
+## Finding who holds a connection
+
+A direct-mode connection says whose it is in `pg_stat_activity.application_name`:
+`<runtime>/<pool>`, or `<runtime>/<connection_label>/<pool>`. `<pool>` is `orm`
+for the engine and `raw` for `acquire()`. `<runtime>` is read from the
+environment: `prefect:<flow run id>` in a Prefect flow run, the revision
+(`K_REVISION`, `CLOUD_RUN_REVISION`) in a Cloud Run service or worker pool,
+`<execution>#<task index>` in a Cloud Run job, else `<host>:<program>`.
+Postgres keeps 63 bytes, so a long runtime name is cut, never the label or pool.
+Set `connection_label` when one process runs two managers, such as a worker's
+work pool and its heartbeat pool.
+
+Only direct mode shows the name. Supabase's pooler (Supavisor) drops
+`application_name` in session and transaction mode, so a pooler-mode
+connection reaches `pg_stat_activity` without it. The manager still sends
+it, and the hold warning below still names its holder in the service's log.
+
+```sql
+select application_name, state, count(*),
+       max(now() - state_change) as longest_in_state
+from pg_stat_activity
+where backend_type = 'client backend'
+group by 1, 2 order by 3 desc;
+```
+
+A connection lent out longer than `pool_hold_warning_time` logs one WARNING:
+
+```
+Connection simpl-api-01680-abc/orm (backend pid 41234) lent 75s ago and not given back:
+task Task-812 at simpl_api/services/brief.py:120 in draft < simpl_api/api/v1/brief.py:44 in post
+```
+
+The pid joins `pg_stat_activity.pid`; the lines are the holding task's own
+code, innermost first, where it is waiting now. A transaction held open across
+a model or HTTP call shows up here as the line of that call.
 
 ## Query timeouts
 
