@@ -5523,12 +5523,17 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     of the customer to a held person is the plan's, whichever identity a plan works them
     through; a reply on a colleague's connection is handed over and planned (`accepted`).
   - *A connection no plan holds* (`connection_handover.hand_over_connection(session,
-    ulc_id=, reopens=, now=)`, 0.8.698, in the walk's transaction): for a live customer it
-    admits a unit for the connection's ICP (the manual profile without one, entered
-    `manual`, its first review due at once) and answers `admitted`; `held` when an open unit
-    holds the person already. A company the planner closed reopens only when `reopens` (a
-    reply or an accepted invitation woke the walk); otherwise `closed`, and the walk ends.
-    `no_company` and `not_live` leave the connection to the walk.
+    ulc_id=, trigger_types=, now=)`, 0.8.698, in the walk's transaction): for a live
+    customer it answers `held` when an open unit holds the person already. Otherwise, only
+    when the wake is activity (`opens_a_unit`, on each trigger type's row of
+    `sales.strategy_trigger_route`: `facts`, or `intake` of any envelope kind but
+    `read_landed`, so a reply, an accepted invitation, a claim, a meeting seen or a signal,
+    never an address lookup landing), it admits a unit for the connection's ICP (the manual
+    profile without one, entered `manual`, its first review due at once) and answers
+    `admitted`. Any other wake (the walk's own scheduled checks and lookups, a type with no
+    row) admits nothing: `closed` at a company the planner closed, `not_opened` at one with
+    no unit (until 2026-12-15 any wake admitted one), and the walk ends. `no_company` and
+    `not_live` leave the connection to the walk.
 - **Standard's work and languages**: `services.strategy.standard_work.standard_state` says
   whether `standard` still works a connection (`in_flight`, `replied`, `done`,
   `not_standard`: 3 unanswered messages on a channel, 30 quiet days, a booked call or a
