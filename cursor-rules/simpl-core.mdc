@@ -6098,8 +6098,8 @@ if watch is not None:
   starts, at any depth, until it ends: the task factory `RetirementWatch.start` installs
   reads the mark in the creator's context, and carries it into a `context=` the creator
   passes. A task started outside work (the lifespan) is not followed. A task that never
-  ends and is started inside work must be created under `lasting()`, or the revision never
-  stops (as before) and the watch logs it by name after 5 minutes.
+  ends and is started inside work must be created under `lasting()`, or the revision waits
+  for the drain limit; the watch logs it by name after 5 minutes.
 - Every minute the watch reads the service's traffic (`run.services.get`, Cloud Run Admin
   API v2, with the metadata server's token). The revision is **retired** when it has no
   traffic share, no tag, and a revision with a higher number serves. A revision deployed
@@ -6108,6 +6108,15 @@ if watch is not None:
   once more and, still retired, sends its own process SIGTERM, so the service's usual
   shutdown runs. While it waits it reads the traffic every minute: serving again (a
   rollback), it calls `on_restored()` and watches again.
+- The wait ends after 15 minutes (`DRAIN_LIMIT_SECONDS`): still busy, the revision stops
+  anyway and logs `revision_retirement: still busy at the drain limit, stopping anyway`
+  with what it cuts. Open streams (an MCP or chat stream a client keeps open) and a
+  library's task that lives as long as the process (sse_starlette's `_shutdown_watcher`)
+  otherwise keep a replaced instance busy until Cloud Run's request timeout.
+- **Bound the service's shutdown**: run uvicorn with `--timeout-graceful-shutdown` under
+  Cloud Run's 10 s grace (`8`). Without it uvicorn waits for every open connection before
+  the lifespan closes the pools, so a stop with a stream open frees nothing, and nothing
+  kills a process that stopped itself.
 - Best effort: off Cloud Run (`K_SERVICE` or `K_REVISION` unset) `start` returns None and
   nothing is followed. A refused read (401, 403, 404) or ten failed reads in a row log a
   warning and stop watching (restoring first), so the revision stays up as before. The
