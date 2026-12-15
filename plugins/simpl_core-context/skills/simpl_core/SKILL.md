@@ -4989,17 +4989,23 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   count for the owner while the loan lasts: neither its network nor its acceptances make
   a person connected (`UnitFacts.linkedin_connections`, `ProfileReads.connected`), so
   the owner's own identities may invite them.
-- **Who writes a branch**: only an identity whose messages go out on their own
-  (`sales_domain.outreach_prefs.sends_on_its_own`: `active_automation` on and
-  `auto_approval.enabled` true; `CompanyReads.senders`, the turn value
-  `identity.sends_on_its_own`). Once the customer is pinned to a walk version
-  (`customer_config_pin`, 0.8.698), only those that also run the pinned walk
-  (`agent_framework.pinned_walk_users()`): a seat lent by an unpinned customer never carries
-  the plan's directives. `PlanContext.identities` holds only those, so the legal
-  set offers no play to another identity and the check refuses a branch on one
-  (`identity_not_available`). The dossier lists every active identity of the customer,
-  flagged (`IdentityView.sends_on_its_own`): a thread it wrote keeps its ref, and its
-  extension still reads and searches.
+- **Who writes a branch**: every active identity of the customer whose Autopilot is on
+  (`sales_domain.outreach_prefs.autopilot_on`: `active_automation` true, the switch that
+  admits new leads; `CompanyReads.senders`, the turn value `identity.sends_on_its_own`, a
+  name published strategy ledgers read as "writes for the team"), whether its drafts go
+  out on their own or wait for the seller: the walk holds or lets go each outgoing action
+  by the seller's auto-approval settings (its step approval rows), so the plan never
+  depends on them. A bare invitation waits too unless auto-approval covers
+  `linkedin_connect` (the old fast path sent it whenever `automated_linkedin_connection`
+  was on), and a held invitation counts against the seat's invitations until approved.
+  Once the customer is pinned to a walk version (`customer_config_pin`, 0.8.698), only
+  those that also run the pinned walk (`agent_framework.pinned_walk_users()`): a seat lent
+  by an unpinned customer never carries the plan's directives. `PlanContext.identities`
+  holds only those, so the legal set offers no play to another identity and the check
+  refuses a branch on one (`identity_not_available`). The dossier lists every identity of
+  the customer, flagged (`IdentityView.sends_on_its_own`): a thread it wrote keeps its
+  ref, and its extension still reads and searches. Until 2026-12-14 only identities with
+  `auto_approval.enabled` true also wrote, so a seller who approves by hand got no plans.
   It follows the child read: it
   lands when the read is `ready` (recording the read it landed on in `osint_child_id`,
   followed or not), ends unavailable when the read ends otherwise or passes
