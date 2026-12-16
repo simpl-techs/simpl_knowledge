@@ -5853,7 +5853,29 @@ seat's next slot, and reserves nothing), `get`,
 `research_read_answered(request_id)` and `research_read_unconsumed(request_id)`.
 `DatabaseLinkedInOperations.read_profile_positions(request)` parses a `profile_positions`
 answer and acknowledges nothing, so a caller can keep the raw answer before its
-acknowledgement lets the ledger drop it. `services.linkedin_proxy.profile_identity`:
+acknowledgement lets the ledger drop it.
+**A seat read's posts request** (`repositories.extension_proxy.research_read_posts_repository.
+ResearchReadPostsRepository(session)`, migration `20261215160000`): once a read's profile
+answer is in, the fetcher asks the same seat for the person's recent posts
+(`profile_activity`, source `osint_profile_read`, idempotency key
+`osint_profile_activity:<read id>`, inputs `{"profile_urn": ...}`), keyed by
+`SeatPosts(read_id, profile_urn)`: `refusal` (`seat_not_handed_out` while the kill switch is
+on, `profile_activity` disabled or the seller has no profile URL, else the read's own
+refusal), `next_slot_at` and `reserve_slot` (the seat's `profile_activity` slot, once per
+read, `extension_proxy.research_read_posts_slot`; nothing reserved while the kill switch
+is on or `profile_activity` is off), `admit` (`no_profile_answer` unless the URN is a
+`urn:li:fsd_profile:` entity URN of the read's own completed, unacknowledged profile answer
+on its seat whose `publicIdentifier` is the one the profile request asked for, case aside;
+`slot_not_reached`; under the seat's view lock the refusal, the device, the request, its
+deadline the seat reader's `wait_s` capped by the operation's timeout), `get`, `time_out`,
+`consume` (posts requests only; since then the profile read's own `get`, `time_out`,
+`consume`, `research_read_answered` and `research_read_unconsumed` reach its
+`profile_positions` request only). It counts as a profile view: since `20261215160000`,
+`seat_profile_views_since` and research's share also count research's `profile_activity`
+requests, each operation counted apart by its partial index (`20261215150000` adds
+`extension_proxy_request_research_posts_idx`); a light move's own `profile_activity`
+request is still no view. `DatabaseLinkedInOperations.read_profile_activity(request, profile_urn=)` parses a
+stored `profile_activity` answer, acknowledging nothing. `services.linkedin_proxy.profile_identity`:
 `names_profile(positions, identifier=, mini_profile_urn=)` (the answer's public identifier
 compared unquoted and case-folded, or the lead's URN) and `is_member_id(identifier)` (a
 `/in/ACoAA...` member id, which `profile_positions` cannot read by).
