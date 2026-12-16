@@ -4,6 +4,7 @@
  *
  *   1. symlink plugins/**\/skills/<name> into the Codex global skill dirs
  *   2. upsert a managed block in ~/.codex/AGENTS.md listing the always-on skills
+ *   3. upsert the simpl-checks hooks in ~/.codex/hooks.json (shared-hooks/simpl-checks.js)
  *
  * Always-on names are read from the generated cursor-rules/*.mdc frontmatter
  * (alwaysApply: true) so Cursor, Claude and Codex share one source of truth.
@@ -207,6 +208,62 @@ function upsertAgentsMd(alwaysOn, cacheDir) {
   return 'updated';
 }
 
+function codexHooksPath() {
+  return path.join(home(), '.codex', 'hooks.json');
+}
+
+// The timeouts are Claude Code's for the same hooks (simpl-standards hooks.json).
+function simplChecksHooks(cacheDir) {
+  const script = path.join(cacheDir, 'scripts', 'shared-hooks', 'simpl-checks.js');
+  const handler = (event, timeout) => ({ type: 'command', command: `node "${script}" codex ${event}`, timeout });
+  return [
+    { event: 'PostToolUse', tail: 'codex post-edit', group: { matcher: '^apply_patch$', hooks: [handler('post-edit', 10)] } },
+    { event: 'PreToolUse', tail: 'codex pre-push', group: { matcher: '^Bash$', hooks: [handler('pre-push', 20)] } },
+    { event: 'Stop', tail: 'codex stop', group: { hooks: [handler('stop', 20)] } },
+  ];
+}
+
+function isOurs(group, tail) {
+  return (group?.hooks || []).some((h) => typeof h?.command === 'string' && h.command.includes('simpl-checks.js') && h.command.endsWith(tail));
+}
+
+/**
+ * Add the simpl-checks hooks to ~/.codex/hooks.json, or update them where they are:
+ * Codex keys a hook's trust to its event and position, so ours keep theirs, and the
+ * developer's own hooks stay untouched. Codex runs a new or changed hook only once the
+ * developer trusts it in `/hooks`.
+ */
+function upsertCodexHooks(cacheDir) {
+  const dest = codexHooksPath();
+  const current = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null;
+  const parse = () => {
+    try {
+      return current === null ? {} : JSON.parse(current);
+    } catch (e) {
+      throw new Error(`${dest} is not valid JSON (${e.message}); repair it before syncing`);
+    }
+  };
+  const before = parse();
+  const data = parse();
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObject(data) || (data.hooks !== undefined && !isObject(data.hooks))) {
+    throw new Error(`${dest}: expected {"hooks": {...}}; repair it before syncing`);
+  }
+  data.hooks = data.hooks || {};
+  for (const { event, tail, group } of simplChecksHooks(cacheDir)) {
+    const groups = data.hooks[event] ?? [];
+    if (!Array.isArray(groups)) throw new Error(`${dest}: hooks.${event} must be an array; repair it before syncing`);
+    const index = groups.findIndex((g) => isOurs(g, tail));
+    if (index === -1) groups.push(group);
+    else groups[index] = group;
+    data.hooks[event] = groups;
+  }
+  if (JSON.stringify(data) === JSON.stringify(before)) return 'unchanged';
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, `${JSON.stringify(data, null, 2)}\n`);
+  return current === null ? 'created' : 'updated';
+}
+
 function main() {
   try {
     if (!codexDetected()) {
@@ -228,10 +285,11 @@ function main() {
     }
     const results = linkSkills(cacheDir, sources);
     const agents = upsertAgentsMd(alwaysOn, cacheDir);
+    const hooks = upsertCodexHooks(cacheDir);
     const summary = results
       .map((r) => `${path.basename(path.dirname(r.dir))}/skills ${r.linked.length}/${sources.length}`)
       .join(', ');
-    process.stdout.write(`codex: ${summary} linked, AGENTS.md ${agents}\n`);
+    process.stdout.write(`codex: ${summary} linked, AGENTS.md ${agents}, hooks.json ${hooks}\n`);
     if (results.some((result) => result.skipped.length)) process.exitCode = 1;
   } catch (e) {
     appendLog('failed', e);

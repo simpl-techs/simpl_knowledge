@@ -54,6 +54,11 @@ describe('team bootstrap', () => {
     const hooks = JSON.parse(fs.readFileSync(path.join(f.home, '.cursor/hooks.json')));
     assert.equal(hooks.hooks.sessionStart.length, 1);
     assert.match(hooks.hooks.sessionStart[0].command, /".*home with spaces.*adapter.js"/);
+    assert.deepEqual(['beforeShellExecution', 'stop'].map(e => hooks.hooks[e].map(h => h.command.replace(/^node ".*\/(shared-hooks\/simpl-checks\.js)"/, '$1'))), [['shared-hooks/simpl-checks.js cursor pre-push'], ['shared-hooks/simpl-checks.js cursor stop']]);
+    assert.equal(hooks.hooks.postToolUse, undefined);
+    const codex = JSON.parse(fs.readFileSync(path.join(f.home, '.codex/hooks.json'))).hooks;
+    assert.deepEqual(['PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].length), [1, 1, 1]);
+    assert.match(codex.PreToolUse[0].hooks[0].command, /^node ".*home with spaces.*\/scripts\/shared-hooks\/simpl-checks\.js" codex pre-push$/);
   });
   it('installs Codex alone without requiring Cursor or Claude', () => {
     const f = fixture(['codex']);
@@ -83,6 +88,28 @@ describe('team bootstrap', () => {
 
     assert.notEqual(result.status, 0);
     assert.doesNotMatch(result.stdout, /doctor OK|==> Done/);
+  });
+});
+
+describe('Cursor global hooks', () => {
+  it('adds the simpl-checks hooks once and keeps the developer\'s own entries as they are', () => {
+    const f = fixture(['cursor']);
+    fs.mkdirSync(f.cache, { recursive: true });
+    fs.symlinkSync(path.join(root, 'scripts'), path.join(f.cache, 'scripts'));
+    const own = { beforeShellExecution: [{ type: 'prompt', prompt: 'Only allow read-only commands' }], stop: [{ command: './hooks/audit.sh', matcher: '' }, { command: './hooks/audit.sh', loop_limit: null }] };
+    write(path.join(f.home, '.cursor/hooks.json'), JSON.stringify({ version: 1, hooks: own }));
+    const install = () => run(f, 'bash', ['-c', `source "${path.join(root, 'scripts/install-cursor-global-hooks.sh')}" && install_cursor_global_hooks`]);
+
+    const first = install();
+    const second = install();
+
+    succeeds(first);
+    succeeds(second);
+    const hooks = JSON.parse(fs.readFileSync(path.join(f.home, '.cursor/hooks.json'))).hooks;
+    assert.deepEqual(hooks.beforeShellExecution.slice(0, 1), own.beforeShellExecution);
+    assert.deepEqual(hooks.stop.slice(0, 2), own.stop);
+    assert.deepEqual([hooks.beforeShellExecution.length, hooks.stop.length], [2, 3]);
+    assert.match(hooks.stop[2].command, /simpl-checks\.js" cursor stop$/);
   });
 });
 
@@ -133,6 +160,30 @@ describe('Codex sync and doctor', () => {
     assert.ok(updated.endsWith('<!-- simpl_knowledge:end -->\n\n\nafter\n'));
     assert.notEqual(result.status, 0);
     assert.equal(fs.readFileSync(agents, 'utf8'), 'Personal\n<!-- simpl_knowledge:start -->\nbroken');
+  });
+  it('keeps the developer\'s own Codex hooks and updates the simpl-checks ones in place', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    const file = path.join(f.home, '.codex/hooks.json');
+    const ours = JSON.parse(fs.readFileSync(file)).hooks.PreToolUse[0];
+    const own = { matcher: '^Bash$', hooks: [{ type: 'command', command: 'echo own' }] };
+    write(file, JSON.stringify({ description: 'Personal hooks.', hooks: { PreToolUse: [own, { ...ours, hooks: [{ ...ours.hooks[0], timeout: 5 }] }] } }));
+
+    const first = sync(f);
+    const after = fs.readFileSync(file, 'utf8');
+    const second = sync(f);
+    write(file, '{"hooks": ');
+    const broken = sync(f);
+
+    succeeds(first);
+    const hooks = JSON.parse(after);
+    assert.equal(hooks.description, 'Personal hooks.');
+    assert.deepEqual(hooks.hooks.PreToolUse, [own, ours]);
+    assert.deepEqual(Object.keys(hooks.hooks).sort(), ['PostToolUse', 'PreToolUse', 'Stop']);
+    succeeds(second);
+    assert.match(second.stdout, /hooks\.json unchanged/);
+    assert.notEqual(broken.status, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"hooks": ');
   });
   it('fails doctor for missing skills and malformed hook registration', () => {
     const f = fixture();

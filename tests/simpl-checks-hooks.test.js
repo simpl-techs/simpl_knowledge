@@ -1,0 +1,139 @@
+const { describe, it, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const script = path.join(root, 'scripts/shared-hooks/simpl-checks.js');
+const { requests, answer, patchFiles } = require(script);
+const temporary = [];
+function temp() { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simpl-checks-hooks-')); temporary.push(dir); return dir; }
+afterEach(() => { for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+const held = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Held back once by simpl-checks.\n\n- a card' } };
+const cards = (reason) => ({ decision: 'block', reason });
+// A stand-in for simpl-checks: records each call's stdin and arguments, answers $FAKE_ANSWER.
+function fakeSimplChecks(dir) {
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'simpl-checks'), '#!/bin/sh\necho "$@" >> "$FAKE_RECORD.args"\n/bin/cat >> "$FAKE_RECORD"\necho >> "$FAKE_RECORD"\nprintf \'%s\' "$FAKE_ANSWER"\nexit "${FAKE_EXIT:-0}"\n', { mode: 0o755 });
+  return bin;
+}
+function hook(dir, args, payload, env) {
+  return spawnSync(process.execPath, [script, ...args], {
+    input: JSON.stringify(payload), encoding: 'utf8', timeout: 20000,
+    env: { HOME: dir, PATH: path.join(dir, 'bin'), FAKE_RECORD: path.join(dir, 'record'), ...env },
+  });
+}
+function recorded(dir) { return fs.readFileSync(path.join(dir, 'record'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); }
+
+describe('simpl-checks from Cursor', () => {
+  it('holds a push back with the reason for the agent and says nothing otherwise', () => {
+    const payload = { hook_event_name: 'beforeShellExecution', command: 'git push', cwd: '/work/example-repo', conversation_id: 'conversation-0000', workspace_roots: ['/work/other'] };
+
+    const sent = requests('cursor', 'pre-push', payload, {});
+    const denied = answer('cursor', 'pre-push', [held]);
+    const silent = answer('cursor', 'pre-push', [null]);
+
+    assert.deepEqual(sent, [{ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: '/work/example-repo', session_id: 'conversation-0000' }]);
+    assert.deepEqual(denied, { permission: 'deny', user_message: 'Held back once by simpl-checks.', agent_message: 'Held back once by simpl-checks.\n\n- a card' });
+    assert.equal(silent, null);
+  });
+  it('dates the session from the transcript file for the stop check, and skips it without one or after an abort', () => {
+    const dir = temp();
+    const cursorTranscript = path.join(dir, 'cursor-transcript.txt');
+    fs.writeFileSync(cursorTranscript, 'user: hello\n');
+    const payload = { hook_event_name: 'stop', status: 'completed', loop_count: 0, workspace_roots: ['/work/example-repo'], transcript_path: cursorTranscript };
+    const scratch = () => dir;
+
+    const first = requests('cursor', 'stop', payload, {}, scratch);
+    const again = requests('cursor', 'stop', { ...payload, loop_count: 1 }, {}, scratch);
+    const aborted = requests('cursor', 'stop', { ...payload, status: 'aborted' }, {}, scratch);
+    const untranscribed = requests('cursor', 'stop', { ...payload, transcript_path: null }, {}, scratch);
+
+    assert.equal(first[0].cwd, '/work/example-repo');
+    assert.equal(first[0].stop_hook_active, false);
+    assert.equal(path.dirname(first[0].transcript_path), dir);
+    const { timestamp } = JSON.parse(fs.readFileSync(first[0].transcript_path, 'utf8'));
+    assert.ok(Math.abs(Date.parse(timestamp) - fs.statSync(cursorTranscript).birthtimeMs) < 1, timestamp);
+    assert.equal(again[0].stop_hook_active, true);
+    assert.deepEqual(aborted, []);
+    assert.deepEqual(untranscribed, []);
+    assert.deepEqual(answer('cursor', 'stop', [cards('Fix it.')]), { followup_message: 'Fix it.' });
+  });
+  it('has no edit hook', () => {
+    assert.throws(() => requests('cursor', 'post-edit', { tool_name: 'Write' }, {}), /usage/);
+  });
+});
+
+describe('simpl-checks from Codex', () => {
+  it('checks every file a patch leaves behind and answers as added context', () => {
+    const patch = ['*** Begin Patch', '*** Add File: new.py', '+print("*** Update File: not-a-header.py")', '*** Update File: old.py', '*** Move to: moved.py', '@@', '-a', '+b', '*** Delete File: gone.py', '*** Update File: /abs/kept.py', '*** End Patch'].join('\n');
+    const payload = { hook_event_name: 'PostToolUse', tool_name: 'apply_patch', tool_input: { command: patch }, cwd: '/work/example-repo', session_id: 'session-0000' };
+
+    const sent = requests('codex', 'post-edit', payload, {});
+    const remote = requests('codex', 'post-edit', { ...payload, tool_target_is_remote: true }, {});
+    const reply = answer('codex', 'post-edit', [cards('on new.py'), null, cards('on moved.py')]);
+
+    assert.deepEqual(patchFiles(patch), ['new.py', 'moved.py', '/abs/kept.py']);
+    assert.deepEqual(sent.map((r) => [r.tool_name, r.tool_input.file_path]), [['Edit', '/work/example-repo/new.py'], ['Edit', '/work/example-repo/moved.py'], ['Edit', '/abs/kept.py']]);
+    assert.equal(sent[0].session_id, 'session-0000');
+    assert.deepEqual(remote, []);
+    assert.deepEqual(reply, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'on new.py\n\non moved.py' } });
+  });
+  it('passes Bash and Stop through and answers only with fields Codex accepts', () => {
+    const bash = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'gh pr ready' }, cwd: '/work/example-repo' };
+    const stop = { hook_event_name: 'Stop', stop_hook_active: false, cwd: '/work/example-repo' };
+
+    const sent = [requests('codex', 'pre-push', bash, {}), requests('codex', 'pre-push', { ...bash, tool_name: 'apply_patch' }, {}), requests('codex', 'stop', stop, {})];
+
+    assert.deepEqual(sent, [[bash], [], [stop]]);
+    assert.deepEqual(answer('codex', 'pre-push', [{ ...held, extra: 1 }]), { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: held.hookSpecificOutput.permissionDecisionReason } });
+    assert.deepEqual(answer('codex', 'stop', [{ ...cards('Fix it.'), extra: 1 }]), { decision: 'block', reason: 'Fix it.' });
+  });
+});
+
+describe('simpl-checks.js as a hook', () => {
+  it('runs simpl-checks once per file with the Claude Code payload and prints the tool answer', () => {
+    const dir = temp(); fakeSimplChecks(dir);
+    const payload = { hook_event_name: 'PostToolUse', tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Add File: a.py\n+x\n*** Add File: b.py\n+y\n*** End Patch' }, cwd: '/work/example-repo' };
+
+    const result = hook(dir, ['codex', 'post-edit'], payload, { FAKE_ANSWER: JSON.stringify(cards('cards')) });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'cards\n\ncards' } });
+    assert.deepEqual(recorded(dir).map((r) => r.tool_input.file_path), ['/work/example-repo/a.py', '/work/example-repo/b.py']);
+    assert.equal(fs.readFileSync(path.join(dir, 'record.args'), 'utf8'), 'hook post-edit\nhook post-edit\n');
+  });
+  it('sends the Cursor stop cards as a follow-up and removes the transcript it wrote', () => {
+    const dir = temp(); fakeSimplChecks(dir);
+    const cursorTranscript = path.join(dir, 'cursor-transcript.txt');
+    fs.writeFileSync(cursorTranscript, 'user: hello\n');
+
+    const result = hook(dir, ['cursor', 'stop'], { hook_event_name: 'stop', status: 'completed', loop_count: 0, workspace_roots: ['/work/example-repo'], transcript_path: cursorTranscript }, { FAKE_ANSWER: JSON.stringify(cards('Fix it.')) });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { followup_message: 'Fix it.' });
+    const [sent] = recorded(dir);
+    assert.equal(sent.hook_event_name, 'Stop');
+    assert.equal(fs.existsSync(sent.transcript_path), false);
+  });
+  it('lets the agent go on when simpl-checks is missing, fails or answers garbage', () => {
+    const dir = temp();
+    const push = { hook_event_name: 'beforeShellExecution', command: 'git push', cwd: '/work/example-repo' };
+
+    const missing = hook(dir, ['cursor', 'pre-push'], push, {});
+    fakeSimplChecks(dir);
+    const failing = hook(dir, ['cursor', 'pre-push'], push, { FAKE_ANSWER: JSON.stringify(held), FAKE_EXIT: '1' });
+    const garbage = hook(dir, ['cursor', 'pre-push'], push, { FAKE_ANSWER: 'Traceback (most recent call last)' });
+    const unknown = hook(dir, ['claude', 'pre-push'], push, {});
+
+    for (const result of [missing, failing, garbage, unknown]) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, '');
+    }
+    assert.match(failing.stderr, /simpl-checks hook pre-push on \/work\/example-repo: exited 1/);
+    assert.match(garbage.stderr, /the answer is not JSON/);
+    assert.match(unknown.stderr, /usage: simpl-checks\.js/);
+  });
+});

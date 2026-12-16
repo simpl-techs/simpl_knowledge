@@ -64,6 +64,8 @@ Gli **instinct owner** (`Len378`, `n3ural`, `not-Karot`, vedi `config/simpl.json
 
 `team-bootstrap.sh` collega gli skill dell'org in `~/.agents/skills` e `~/.codex/skills` (symlink alla cache, così coprono sia la CLI sia l'estensione IDE) e scrive un blocco gestito in `~/.codex/AGENTS.md` tra i marker `<!-- simpl_knowledge:start -->` / `:end`. Quello che scrivi fuori dai marker resta tuo. Non serve installare plugin: Codex vede sia gli standard sia gli skill `*-context` di ogni libreria e carica quello che serve al task.
 
+Registra anche in `~/.codex/hooks.json` i tre hook di `simpl-checks` (dopo `apply_patch`, prima di un comando Bash, a fine turno). Codex li esegue solo dopo che li approvi: apri `/hooks` una volta e approvali. In Cursor ne registra due in `~/.cursor/hooks.json` (prima di un comando shell e a fine turno); chi aveva già fatto il bootstrap lo rilancia una volta per averli. Cosa fa ciascuno: skill `change-loop`, *Hooks in Cursor and Codex*.
+
 ## Passo 3 — Verifica
 
 Apri Claude, Cursor o Codex in un repo qualsiasi e chiedi:
