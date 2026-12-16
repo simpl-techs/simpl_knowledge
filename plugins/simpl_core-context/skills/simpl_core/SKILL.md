@@ -6097,6 +6097,16 @@ result = await run_with_db_retry(
   that.
 - `simpl_core.sales_domain.db_retry` is a back-compat alias for this module.
 
+## Ask's panel blocks, one definition (`sales_domain.ui_blocks`)
+
+`sales_domain/ui_blocks/blocks.json` lists every block Ask may draw in a `:::ui` panel or a
+canvas `panel` section, with its fields, the other names the model uses for them and one
+example. `field_guide()` writes the fields table of the `generative-ui-minimal` skill (a test
+fails when the skill drifts). `repair_block(block)` returns the block with the app's names
+and types plus what it changed, never dropping a field or a block; `missing_fields(block)`
+names what is still missing (`["type"]` for an unknown type). simpl_api repairs and logs with
+them; simpl_sales keeps a copy of the JSON and draws every example without its fallback.
+
 ## Reply threads in the outreach actions read (`db_read_outreach_actions`, `bucket="replies"`)
 
 The bucket returns `db_read_recent_reply_threads` as it is: `replies` is a list of
