@@ -5540,7 +5540,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **Standard's work and languages**: `services.strategy.standard_work.standard_state` says
   whether `standard` still works a connection (`in_flight`, `replied`, `done`,
   `not_standard`: 3 unanswered messages on a channel, 30 quiet days, a booked call or a
-  reply keeps it standard's). `UNANSWERED_MESSAGES_DONE` (3) is that switch point and the
+  reply keeps it standard's). At a live customer (`answers_replies=False`) a thread whose
+  person wrote last, with nothing open on it, is `not_standard`: the walk hands every reply
+  to the planner and answers none itself; shadow keeps `replied`. Who wrote last is the
+  thread as the walk reads it (`ConnectionThread.person_wrote_last`, the rule behind
+  `UnitFacts.spoke_last`), so a message the seller wrote by hand counts as an answer.
+  `UNANSWERED_MESSAGES_DONE` (3) is that switch point and the
   one home of the number: the writer's `conversation.channel_switch_at` carries it, and a
   host's conditions on "another channel is worth more" compare against it. The planner reads it per person
   (`person.standard_state`); a directive opening on a connection standard works takes it over
