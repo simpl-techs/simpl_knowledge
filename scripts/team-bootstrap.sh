@@ -17,7 +17,8 @@
 #   5. Installs global Cursor sessionStart → session-refresh and the simpl-checks hooks (adapter + hooks.json merge + shared-hooks copy)
 #   6. Links org skills into ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md, simpl-checks hooks in ~/.codex/hooks.json
 #   7. Installs simpl-checks, the checks before a push (venv in ~/.simpl/simpl-checks, Python 3.12+)
-#   8. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
+#   8. Adds `Simpl-Rules: <simpl_knowledge sha>` to commits in simpl-techs repos (global git config hook, git 2.54+)
+#   9. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
 #
 # Idempotent: re-run to align detected agents with the published cache.
 # Preserves personal skill directories and text outside managed markers.
@@ -44,7 +45,7 @@ for arg in "$@"; do
     --dry-run) DRY_RUN=true ;;
     --verbose) VERBOSE=true; set -x ;;
     --help|-h)
-      sed -n '2,20p' "$0"; exit 0 ;;
+      sed -n '2,21p' "$0"; exit 0 ;;
   esac
 done
 
@@ -218,6 +219,24 @@ elif bash "$SIMPL_CHECKS_INSTALL"; then
   ok "   simpl-checks ready; the plugin upgrades it in the background at session start"
 else
   warn "   simpl-checks not installed (see above); the hooks stay silent and CI runs every check"
+fi
+echo
+
+# --- 5b. Simpl-Rules commit trailer ---------------------------------------
+# A git config hook (git 2.54 or later) runs next to a repository's own hooks; core.hooksPath
+# would silence them. The command is guarded: a hook that fails aborts the commit, so a
+# missing script or an error lets the commit through without the trailer.
+say "5b. Simpl-Rules commit trailer"
+TRAILER_SCRIPT="$MARKETPLACE_CACHE/scripts/git-hooks/simpl-rules-trailer.sh"
+git config --global hook.simpl-rules.command "f=\"$TRAILER_SCRIPT\"; [ ! -r \"\$f\" ] || sh \"\$f\" \"\$1\" \"\$2\" || true; :"
+git config --global --replace-all hook.simpl-rules.event prepare-commit-msg
+read -r GIT_MAJOR GIT_MINOR <<<"$(git version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
+if [ "$(git config --global --get hook.simpl-rules.enabled || true)" = "false" ]; then
+  skip "   Registered, and off as you set it (hook.simpl-rules.enabled=false)"
+elif [ "$GIT_MAJOR" -lt 2 ] || { [ "$GIT_MAJOR" -eq 2 ] && [ "$GIT_MINOR" -lt 54 ]; }; then
+  warn "   Registered, but git $GIT_MAJOR.$GIT_MINOR runs no config hooks: commits get the trailer from git 2.54"
+else
+  ok "   Commits in simpl-techs repos get Simpl-Rules: <simpl_knowledge sha>. Off: git config --global hook.simpl-rules.enabled false"
 fi
 echo
 
