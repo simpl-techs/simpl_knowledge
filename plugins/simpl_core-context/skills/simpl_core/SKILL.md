@@ -4105,6 +4105,65 @@ the lanes after the request path answered what it could.
 - **Order**: migration `20261203d` before any service runs a core whose `Article` model
   has `company_mention`; the judge's site options need its ledger version with them.
 
+### Location rules and the Nominatim query (location resolution, ENG-1562)
+
+The opening part of locations as an entity resolution kind: plain functions, with no
+table, network call or lane yet. Nothing calls them yet.
+
+```python
+from simpl_core.services.dedup.resolution.location_answers import (
+    answer_fits_parent, link_from_answer, most_specific_code, town_search_url,
+)
+from simpl_core.services.dedup.resolution.location_codes import checked_parent_code
+from simpl_core.services.dedup.resolution.location_query import query_url
+from simpl_core.services.dedup.resolution.location_rules import (
+    LocationLevel, LocationMention, apply_rules,
+)
+
+parent = checked_parent_code("MO", "IT")             # "IT-MO"; None for OT, VS, OG
+result = apply_rules(LocationMention("Carpi", "ITA", LocationLevel.TOWN, parent))
+url = query_url(result.query) if result.query else None   # result.country when answered
+link = link_from_answer(answer, result.query.level, result.fallback)  # result or ISO code
+answer_fits_parent(answer[0]["address"], parent)     # False under another province
+town_search_url(answer[0]["address"])                # a street's or shop's town, searched
+```
+
+- `apply_rules`: only a free text that is the company's own country is answered
+  (`RulesResult.country`, ISO-3); a town field named like a country, another country and
+  any text of a company with no country go to the search. A country after the text is
+  dropped, gives the country a company lacks, or, when it is another one, is the country
+  searched; another one that is also a subdivision elsewhere ("Atlanta, Georgia") stays
+  in the text with no country filter. A subdivision named after the text ("Palmdale,
+  California", "Palmdale, CA", "Edinburgh, Scotland") or a code the cleaner would strip
+  ("Ospitaletto (BS)", "Pozzuoli, NA") becomes the parent and the rest goes on; a town
+  field that is only a subdivision name ("Milano") keeps its text. `RulesResult.rules`
+  names what fired.
+- `RulesResult.fallback`: what the mention links to when its search finds no place, with
+  no extra request. A free text that is only a subdivision name ("Milano", "Lombardia")
+  is searched as a town by its plain text, with the subdivision as fallback
+  (`link_from_region_answer`: the town only when it bears the name and lies inside, so
+  "Virginia" is not Virginia Beach); an area named around a town ("San Francisco Bay
+  Area", "Greater Boston", "Detroit Metro Area": grammar, no list) keeps its search,
+  with the parent it names ("Bay Area, California" -> US-CA), else the company's
+  country, as fallback, so "Greater London" keeps London. A country written twice
+  ("Luxembourg, Luxembourg") is searched, not answered.
+- Subdivision names are pycountry's local ones ("Lombardia"), read in each form pycountry
+  writes ("Barcelona [Barcelona]", "Madrid, Comunidad de" as "Comunidad de Madrid"): an
+  English name ("Milan, Lombardy") is not read until `geo.locations` stores the English
+  names. Nominatim is asked with the clean name.
+- `query_url`: `featureType=settlement` for a town field, the address layer otherwise;
+  `countrycodes` for every country; a parent as `state` or `county` in a structured
+  search, or at the end of the free text; English, address, name details, extra tags,
+  five results. Equal contexts give one URL.
+- `location_answers`: results are kept by their kind (`addresstype`, Nominatim's address
+  labels), not their rank, so New York (rank 10) and Berlin (8) stay towns and Bath
+  County goes (`town_results`). `link_from_answer` gives the first town of a town search,
+  the first result of another search when it is a town or an area, else the fallback.
+  A street or shop result gets `town_search_url` (its town, under its province); with no
+  town in its address, `most_specific_code`; `link_from_town_search` links to that level
+  when the second search finds no town either. `answer_fits_parent`: a result whose ISO
+  3166-2 codes lie outside the parent does not fit.
+
 ### Email word lists
 
 Three tables in the `mappings` schema hold the words simpl_core's email checks
