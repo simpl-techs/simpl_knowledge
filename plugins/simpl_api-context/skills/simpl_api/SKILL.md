@@ -53,6 +53,14 @@ Where the ROI puts a Spese line: `GET /api/v1/admin/spend/lines` includes `roi` 
 
 Expenses product scope: `GET /api/v1/admin/spend/lines` includes `product_scope` (`status`, nullable `kind`, `reason`) from simpl_core's domain rule. Only explicit product-use tags admit a line; missing, mixed or contradictory tags stay outside reconciliation. Migration `20261014160000_expense_themes_and_product_scope.sql` seeds an exclusive operational theme catalog and six fixed use values, archives legacy context tags while preserving their assignments, and does not alter ROI allocations. Release simpl_core with `roi.spend_scope` first and refresh this service's locked core dependency before deployment. Deploy the dashboard and SimpL OS skill changes, then update the two finance roles through the reviewed role-seed diff without overwriting human edits. Existing bank lines require evidence-based classification before comparison becomes populated.
 
+## SimpL's chat on WhatsApp (ENG-1431)
+
+A person connects their WhatsApp from the app and then writes to their SimpL chat from there.
+
+- App (signed-in person): `GET /api/v1/app/whatsapp` -> `{available, connected, connected_at, thread_id}` (`available` false while `WHATSAPP_NUMBER` is unset); `POST /api/v1/app/whatsapp/link` -> `{url, code, expires_at}`, a `wa.me` link to SimpL's number with a one-time code written in (30 minutes; a new one replaces the last; 404 when not available); `DELETE /api/v1/app/whatsapp/link` -> `{disconnected}`. The chat's messages go to one thread (`thread_id`), shown in the app's chats too.
+- Bridge only (`Authorization: Bearer $WHATSAPP_BRIDGE_TOKEN`; 404 when unset): `POST /api/v1/channels/whatsapp/inbound {external_id, address, alt_address?, text}` -> `{status: received|duplicate|linked|ignored|text_only, typing}`; `GET /api/v1/channels/whatsapp/outbox?wait=0..25&limit=1..50` -> `{messages: [{id, to, text}]}`; `POST /api/v1/channels/whatsapp/outbox/{id} {sent, external_id?, error?}` (409 when not the bridge's to settle). The bridge is `whatsapp-bridge/` (README there).
+- Env: `WHATSAPP_NUMBER` (SimpL's number, digits with country code), `WHATSAPP_BRIDGE_TOKEN` (shared with the bridge). Migration `20261216193500_customer_agent_channel_link.sql`.
+
 ## Mailboxes on other providers (IMAP/SMTP, ENG-864, ENG-915)
 
 A seller connects any mailbox that is not Gmail or Outlook: address first, then a password, and for a provider with no preset the servers (found in public sources or typed). simpl_core does the work (`services/email/mailbox_lookup.py`, `mailbox_connect.py`); these routes add the KMS cipher (`MAILBOX_KMS_KEY_NAME`), the channel activation every new email connection gets, and the notices.
