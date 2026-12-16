@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install ~/.cursor/hooks/adapter.js + shared-hooks/, and merge into ~/.cursor/hooks.json,
 # with Cursor's documented schema (events under hooks as arrays): sessionStart →
-# session-refresh, and the simpl-checks hooks (shared-hooks/simpl-checks.js) before a shell
-# command and at stop. Other entries stay as they are.
+# session-refresh, and the simpl-checks hooks (shared-hooks/simpl-checks.js) at session
+# start, before a shell command and at stop. Other entries stay as they are.
 # Requires simpl_knowledge clone at ~/.simpl_knowledge/cache (see callers).
 #
 # Usage (after sourcing):
@@ -49,9 +49,12 @@ backup_dir = pathlib.Path(sys.argv[3])
 checks_cmd = sys.argv[4]
 want = {"command": want_cmd}
 # The timeouts are Claude Code's for the same hooks (simpl-standards hooks.json).
+# session-start records when each conversation began, for the stop check. Stop's
+# loop_limit is Cursor's default, written out: it caps the follow-ups in one conversation.
 CHECKS = [
+    ("sessionStart", {"command": f"{checks_cmd} session-start", "timeout": 5}),
     ("beforeShellExecution", {"command": f"{checks_cmd} pre-push", "timeout": 20}),
-    ("stop", {"command": f"{checks_cmd} stop", "timeout": 20}),
+    ("stop", {"command": f"{checks_cmd} stop", "timeout": 20, "loop_limit": 5}),
 ]
 
 # Cursor agent events we may need to migrate from a broken top-level layout.

@@ -52,9 +52,10 @@ describe('team bootstrap', () => {
     assert.match(agents, /Personal instructions\.[\s\S]*`git-workflow`/);
     assert.equal(fs.readFileSync(path.join(f.home, '.codex/AGENTS.md'), 'utf8'), agents);
     const hooks = JSON.parse(fs.readFileSync(path.join(f.home, '.cursor/hooks.json')));
-    assert.equal(hooks.hooks.sessionStart.length, 1);
+    assert.equal(hooks.hooks.sessionStart.length, 2);
     assert.match(hooks.hooks.sessionStart[0].command, /".*home with spaces.*adapter.js"/);
-    assert.deepEqual(['beforeShellExecution', 'stop'].map(e => hooks.hooks[e].map(h => h.command.replace(/^node ".*\/(shared-hooks\/simpl-checks\.js)"/, '$1'))), [['shared-hooks/simpl-checks.js cursor pre-push'], ['shared-hooks/simpl-checks.js cursor stop']]);
+    assert.deepEqual(['sessionStart', 'beforeShellExecution', 'stop'].map(e => hooks.hooks[e].filter(h => h.command.includes('simpl-checks.js')).map(h => h.command.replace(/^node ".*\/(shared-hooks\/simpl-checks\.js)"/, '$1'))), [['shared-hooks/simpl-checks.js cursor session-start'], ['shared-hooks/simpl-checks.js cursor pre-push'], ['shared-hooks/simpl-checks.js cursor stop']]);
+    assert.equal(hooks.hooks.stop[0].loop_limit, 5);
     assert.equal(hooks.hooks.postToolUse, undefined);
     const codex = JSON.parse(fs.readFileSync(path.join(f.home, '.codex/hooks.json'))).hooks;
     assert.deepEqual(['PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].length), [1, 1, 1]);
@@ -167,7 +168,9 @@ describe('Codex sync and doctor', () => {
     const file = path.join(f.home, '.codex/hooks.json');
     const ours = JSON.parse(fs.readFileSync(file)).hooks.PreToolUse[0];
     const own = { matcher: '^Bash$', hooks: [{ type: 'command', command: 'echo own' }] };
-    write(file, JSON.stringify({ description: 'Personal hooks.', hooks: { PreToolUse: [own, { ...ours, hooks: [{ ...ours.hooks[0], timeout: 5 }] }] } }));
+    // The developer added a guard to the group ours sits in, and widened its matcher.
+    const guard = { type: 'command', command: '/usr/local/bin/my-own-guard' };
+    write(file, JSON.stringify({ description: 'Personal hooks.', hooks: { PreToolUse: [own, { matcher: '^(Bash|shell)$', hooks: [guard, { ...ours.hooks[0], timeout: 5 }] }] } }));
 
     const first = sync(f);
     const after = fs.readFileSync(file, 'utf8');
@@ -178,7 +181,7 @@ describe('Codex sync and doctor', () => {
     succeeds(first);
     const hooks = JSON.parse(after);
     assert.equal(hooks.description, 'Personal hooks.');
-    assert.deepEqual(hooks.hooks.PreToolUse, [own, ours]);
+    assert.deepEqual(hooks.hooks.PreToolUse, [own, { matcher: '^(Bash|shell)$', hooks: [guard, ours.hooks[0]] }]);
     assert.deepEqual(Object.keys(hooks.hooks).sort(), ['PostToolUse', 'PreToolUse', 'Stop']);
     succeeds(second);
     assert.match(second.stdout, /hooks\.json unchanged/);

@@ -217,20 +217,21 @@ function simplChecksHooks(cacheDir) {
   const script = path.join(cacheDir, 'scripts', 'shared-hooks', 'simpl-checks.js');
   const handler = (event, timeout) => ({ type: 'command', command: `node "${script}" codex ${event}`, timeout });
   return [
-    { event: 'PostToolUse', tail: 'codex post-edit', group: { matcher: '^apply_patch$', hooks: [handler('post-edit', 10)] } },
-    { event: 'PreToolUse', tail: 'codex pre-push', group: { matcher: '^Bash$', hooks: [handler('pre-push', 20)] } },
-    { event: 'Stop', tail: 'codex stop', group: { hooks: [handler('stop', 20)] } },
+    { event: 'PostToolUse', tail: 'codex post-edit', matcher: '^apply_patch$', handler: handler('post-edit', 10) },
+    { event: 'PreToolUse', tail: 'codex pre-push', matcher: '^Bash$', handler: handler('pre-push', 20) },
+    { event: 'Stop', tail: 'codex stop', handler: handler('stop', 20) },
   ];
 }
 
-function isOurs(group, tail) {
-  return (group?.hooks || []).some((h) => typeof h?.command === 'string' && h.command.includes('simpl-checks.js') && h.command.endsWith(tail));
+function isOurs(handler, tail) {
+  return typeof handler?.command === 'string' && handler.command.includes('simpl-checks.js') && handler.command.endsWith(tail);
 }
 
 /**
- * Add the simpl-checks hooks to ~/.codex/hooks.json, or update them where they are:
- * Codex keys a hook's trust to its event and position, so ours keep theirs, and the
- * developer's own hooks stay untouched. Codex runs a new or changed hook only once the
+ * Add the simpl-checks hooks to ~/.codex/hooks.json, or update our handler where it is:
+ * Codex keys a hook's trust to its event and position, so ours keeps its own, and
+ * everything else stays as the developer left it, the other handlers and the matcher of
+ * the group ours sits in included. Codex runs a new or changed hook only once the
  * developer trusts it in `/hooks`.
  */
 function upsertCodexHooks(cacheDir) {
@@ -250,12 +251,12 @@ function upsertCodexHooks(cacheDir) {
     throw new Error(`${dest}: expected {"hooks": {...}}; repair it before syncing`);
   }
   data.hooks = data.hooks || {};
-  for (const { event, tail, group } of simplChecksHooks(cacheDir)) {
+  for (const { event, tail, matcher, handler } of simplChecksHooks(cacheDir)) {
     const groups = data.hooks[event] ?? [];
     if (!Array.isArray(groups)) throw new Error(`${dest}: hooks.${event} must be an array; repair it before syncing`);
-    const index = groups.findIndex((g) => isOurs(g, tail));
-    if (index === -1) groups.push(group);
-    else groups[index] = group;
+    const group = groups.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isOurs(h, tail)));
+    if (group) group.hooks[group.hooks.findIndex((h) => isOurs(h, tail))] = handler;
+    else groups.push({ ...(matcher ? { matcher } : {}), hooks: [handler] });
     data.hooks[event] = groups;
   }
   if (JSON.stringify(data) === JSON.stringify(before)) return 'unchanged';
