@@ -7434,7 +7434,9 @@ row, its id, its connection or its seller. Modules in `simpl_core.services.osint
   `index_hits.py`, and the recent posts the person's own seat profile read returned live,
   marked `via_profile_read: true`; empty until that search ran, and for a topic),
   `index_searched_at` (when
-  that search ended, found, empty or failed; `None` before), `resolved_at`. T5 builds
+  that search ended, found, empty or failed; `None` before), `posts_searched_at` (when a
+  person's posts were searched during its profile read, before that search; `None` before,
+  and for a company or a topic), `resolved_at`. T5 builds
   queries from it, T11a matches hard keys against it.
   - Employers known only by name (since 0.8.717): a person's `company_id` needs an
     employer and, when one names its id, is the first such. A subject saved before
@@ -7480,6 +7482,14 @@ row, its id, its connection or its seller. Modules in `simpl_core.services.osint
     writes them: a new `save_resolved_subject` replaces the document and so clears both. `index_searched()` is the condition "that search
     ended" on `osint.request`, for a claim query (`resolved_subject->>'index_searched_at'
     IS NOT NULL`). Since 0.8.537.
+  - `await save_early_posts(session, request_id=, claim_token=, hits=, searched_at=)` writes
+    a person's posts searched during its profile read: `index_hits` and
+    `posts_searched_at` (`ResolvedSubject.posts_searched_at`), under the same fence as
+    `save_index_hits`, and leaves `index_searched_at` unset, so the search after the read
+    still runs (for the landing pages). A new `save_resolved_subject` keeps them: the saved
+    hits but the landing pages, and `posts_searched_at`; a subject loaded again keeps them
+    too. `posts_searched()` is the condition "posts searched early" on `osint.request`, for
+    a claim query (`resolved_subject->>'posts_searched_at' IS NOT NULL`).
 - **Record keys** (`record_keys.py`): `RecordTable` and `RecordKey`, apart from `records.py`, which
   imports SimpL's search packages: `subject.py` imports only this module, so the subject models
   load where the search stack is not installed (simpl_scraping's research worker).
