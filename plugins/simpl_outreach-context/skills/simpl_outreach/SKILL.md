@@ -353,3 +353,7 @@ The endpoint is explicit; the provider must never default to OpenAI's endpoint.
 Maintainer handoff: provision both variables in Doppler project `simpl_outreach`,
 configs `dev`, `stg`, and `prd` as used, then publish the corresponding runtime
 revision. Never include secret values in code or release notes.
+
+## Precautionary holds
+
+The live processor calls `sales_outreach.quarantine_held_triggers` (Core migration `20261217100000_precautionary_hold.sql`) before seller rewrites and draft generation. While a customer's Ask stop is active, the outbound triggers it covers are deferred back to the queue with `defer_trigger_claim` (reason `precautionary_hold`, tagged `held_by`), never consumed; replies, accepted connections, signals, internal messages and seller rewrite requests always walk. The support person's release decides: `resume` lets the deferred work run, `discard` cancels it and its waiting sends so SimpL plans again. A missing Core function (deploy before the migration) holds nothing and logs `precautionary_hold.rule_missing`. Sends are checked again at send time.
