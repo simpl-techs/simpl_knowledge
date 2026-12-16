@@ -7353,7 +7353,9 @@ row, its id, its connection or its seller. Modules in `simpl_core.services.osint
   the subject's own `company_id` does); never a stand-in alias's name or site),
   `identity_keys`, `profiles`, `topic`, `records` (`RecordKey`s: table and key only, from `record_keys.py`),
   `index_hits` (research's posts from SimpL's own indexes, `InternalHit`s from
-  `index_hits.py`; empty until that search ran, and for a topic), `index_searched_at` (when
+  `index_hits.py`, and the recent posts the person's own seat profile read returned live,
+  marked `via_profile_read: true`; empty until that search ran, and for a topic),
+  `index_searched_at` (when
   that search ended, found, empty or failed; `None` before), `resolved_at`. T5 builds
   queries from it, T11a matches hard keys against it.
   - Employers known only by name (since 0.8.717): a person's `company_id` needs an
