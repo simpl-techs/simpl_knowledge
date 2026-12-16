@@ -7180,12 +7180,16 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   `probe_verdict` (field_probe from version 2), the fleet's verdict on a stored page, written
   with the row by simpl_scraping's drainer, never later. Exactly one of two, the other left
   out of its dump (the model refuses neither and both): `feed` (`FeedVerdict`: `format`
-  `rss`, `rdf`, `atom` or `none` (`FeedFormat`), `items`, `newest_item_at`, `blank`, a
-  `reason` of at most 200 characters) for a feed or page probe; `robots` (`RobotsVerdict`:
-  the `url` judged (a web URL of at most 2,048 characters), `answer` `allowed`,
-  `disallowed` or `unchecked` (`RobotsAnswer`), the `agents` judged (1 to 4, each of which
-  must be allowed: `simpl-scraping` and `*`), and a `reason`) for a crawl that names
-  `robots_check_url`. Every field is bounded, so the largest verdict fits the column's
+  `rss`, `rdf`, `atom`, `none` or `unread` (`FeedFormat`), `items`, `newest_item_at`,
+  `blank`, a `reason` of at most 200 characters) for a feed or page probe; `robots`
+  (`RobotsVerdict`: the `url` judged (a web URL of at most 2,048 characters), `answer`
+  `allowed`, `disallowed` or `unchecked` (`RobotsAnswer`), the `agents` judged (1 to 4, each
+  of which must be allowed: `simpl-scraping` and `*`), and a `reason`) for a crawl that
+  names `robots_check_url`. A feed's `unread` and robots' `unchecked` both mean the fleet
+  could not read or parse the stored body: no answer either way, and the `reason` starts
+  `body not read:` or names the parser's error. Then a feed verdict's `blank`, `items` and
+  `newest_item_at` mean nothing: `none` is a body that was read and is no feed (with
+  `blank` false, one that has content). Every field is bounded, so the largest verdict fits the column's
   16,384-byte check. The values are plain text, so one a later simpl_core adds reads under
   an older one, and a key a newer writer adds is ignored; a verdict the model refuses
   raises at the read. None on every other page: a crawl that
