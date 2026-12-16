@@ -219,6 +219,7 @@ function simplChecksHooks(cacheDir) {
   return [
     { event: 'PostToolUse', tail: 'codex post-edit', matcher: '^apply_patch$', handler: handler('post-edit', 10) },
     { event: 'PreToolUse', tail: 'codex pre-push', matcher: '^Bash$', handler: handler('pre-push', 20) },
+    { event: 'PostToolUse', tail: 'codex post-bash', matcher: '^Bash$', handler: handler('post-bash', 15) },
     { event: 'Stop', tail: 'codex stop', handler: handler('stop', 20) },
   ];
 }

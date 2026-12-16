@@ -2,7 +2,7 @@
 # Install ~/.cursor/hooks/adapter.js + shared-hooks/, and merge into ~/.cursor/hooks.json,
 # with Cursor's documented schema (events under hooks as arrays): sessionStart →
 # session-refresh, and the simpl-checks hooks (shared-hooks/simpl-checks.js) at session
-# start, before a shell command and at stop. Other entries stay as they are.
+# start, before and after a shell command, and at stop. Other entries stay as they are.
 # Requires simpl_knowledge clone at ~/.simpl_knowledge/cache (see callers).
 #
 # Usage (after sourcing):
@@ -54,6 +54,7 @@ want = {"command": want_cmd}
 CHECKS = [
     ("sessionStart", {"command": f"{checks_cmd} session-start", "timeout": 5}),
     ("beforeShellExecution", {"command": f"{checks_cmd} pre-push", "timeout": 20}),
+    ("postToolUse", {"command": f"{checks_cmd} post-bash", "matcher": "Shell", "timeout": 15}),
     ("stop", {"command": f"{checks_cmd} stop", "timeout": 20, "loop_limit": 5}),
 ]
 

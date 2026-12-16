@@ -45,8 +45,8 @@ if (cursor) {
     const hooks = json(path.join(home, '.cursor/hooks.json'));
     const entries = hooks.hooks?.sessionStart;
     check(!hooks.sessionStart && Array.isArray(entries) && entries.some(e => /adapter\.js.*session-refresh/.test(e.command)), 'hooks.sessionStart registered under hooks as array');
-    const checks = [['sessionStart', 'session-start'], ['beforeShellExecution', 'pre-push'], ['stop', 'stop']];
-    check(checks.every(([event, name]) => (hooks.hooks?.[event] || []).some(e => /simpl-checks\.js/.test(e.command) && e.command.endsWith(`cursor ${name}`))), 'simpl-checks hooks registered (sessionStart, beforeShellExecution, stop); else re-run team-bootstrap.sh');
+    const checks = [['sessionStart', 'session-start'], ['beforeShellExecution', 'pre-push'], ['postToolUse', 'post-bash'], ['stop', 'stop']];
+    check(checks.every(([event, name]) => (hooks.hooks?.[event] || []).some(e => /simpl-checks\.js/.test(e.command) && e.command.endsWith(`cursor ${name}`))), 'simpl-checks hooks registered (sessionStart, beforeShellExecution, postToolUse, stop); else re-run team-bootstrap.sh');
     check(matches(path.join(cache, 'scripts/cursor-hooks/adapter.js'), path.join(home, '.cursor/hooks/adapter.js')), 'adapter matches cache');
     const source = path.join(cache, 'scripts/shared-hooks');
     for (const file of fs.readdirSync(source).filter(f => f.endsWith('.js'))) {
@@ -107,7 +107,7 @@ if (codex) section('Codex skills + AGENTS.md', () => {
   check(text.split(start).length === 2 && text.split(end).length === 2 && text.indexOf(end) > text.indexOf(start), 'one complete managed AGENTS.md block');
   check(block.includes('`git-workflow`'), 'managed block requires git-workflow');
   const hooks = json(path.join(home, '.codex/hooks.json')).hooks || {};
-  const checks = [['PostToolUse', 'post-edit'], ['PreToolUse', 'pre-push'], ['Stop', 'stop']];
+  const checks = [['PostToolUse', 'post-edit'], ['PreToolUse', 'pre-push'], ['PostToolUse', 'post-bash'], ['Stop', 'stop']];
   check(checks.every(([event, name]) => (hooks[event] || []).some(g => (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith(`codex ${name}`)))), 'simpl-checks hooks in ~/.codex/hooks.json (Codex runs them once trusted in /hooks)');
 });
 section('Refresh status', () => {

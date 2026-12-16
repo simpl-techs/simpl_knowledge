@@ -54,11 +54,11 @@ describe('team bootstrap', () => {
     const hooks = JSON.parse(fs.readFileSync(path.join(f.home, '.cursor/hooks.json')));
     assert.equal(hooks.hooks.sessionStart.length, 2);
     assert.match(hooks.hooks.sessionStart[0].command, /".*home with spaces.*adapter.js"/);
-    assert.deepEqual(['sessionStart', 'beforeShellExecution', 'stop'].map(e => hooks.hooks[e].filter(h => h.command.includes('simpl-checks.js')).map(h => h.command.replace(/^node ".*\/(shared-hooks\/simpl-checks\.js)"/, '$1'))), [['shared-hooks/simpl-checks.js cursor session-start'], ['shared-hooks/simpl-checks.js cursor pre-push'], ['shared-hooks/simpl-checks.js cursor stop']]);
+    assert.deepEqual(['sessionStart', 'beforeShellExecution', 'postToolUse', 'stop'].map(e => hooks.hooks[e].filter(h => h.command.includes('simpl-checks.js')).map(h => h.command.replace(/^node ".*\/(shared-hooks\/simpl-checks\.js)"/, '$1'))), [['shared-hooks/simpl-checks.js cursor session-start'], ['shared-hooks/simpl-checks.js cursor pre-push'], ['shared-hooks/simpl-checks.js cursor post-bash'], ['shared-hooks/simpl-checks.js cursor stop']]);
     assert.equal(hooks.hooks.stop[0].loop_limit, 5);
-    assert.equal(hooks.hooks.postToolUse, undefined);
+    assert.equal(hooks.hooks.postToolUse[0].matcher, 'Shell');
     const codex = JSON.parse(fs.readFileSync(path.join(f.home, '.codex/hooks.json'))).hooks;
-    assert.deepEqual(['PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].length), [1, 1, 1]);
+    assert.deepEqual(['PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].map(g => [g.matcher, g.hooks[0].command.split(' ').slice(-1)[0]])), [[['^apply_patch$', 'post-edit'], ['^Bash$', 'post-bash']], [['^Bash$', 'pre-push']], [[undefined, 'stop']]]);
     assert.match(codex.PreToolUse[0].hooks[0].command, /^node ".*home with spaces.*\/scripts\/shared-hooks\/simpl-checks\.js" codex pre-push$/);
   });
   it('installs Codex alone without requiring Cursor or Claude', () => {
