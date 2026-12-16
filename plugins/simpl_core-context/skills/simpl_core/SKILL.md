@@ -9882,8 +9882,10 @@ target is read once, whole: its rows also give `target_refreshed_at` (their late
 supply autopilot claims, and returns facts only — it decides nothing. Rates count a
 company once, by its latest `execution` row in `sales.autopilot_activity_log`, because
 the flow runner reviews a monitored company again on later days.
-`autopilot_yield_summary(conn, user_id=…)` rides on the operating snapshot as
-`autopilot_yield_7d`; `db_read_autopilot_yield(ctx, …)` is the agent's drill-down, with
+The log stopped when the strategy outreach replaced autopilot runs on 2026-12-14, so the
+operating snapshot no longer carries `autopilot_yield_7d` and the daily review has no
+yield goal; `autopilot_yield_summary(conn, user_id=…)` and `db_read_autopilot_yield(ctx, …)`
+read the history before that day. The drill-down comes with
 monitor / not-in-target reasons, the job headlines each search found, per-keyword empty
 rates, companies the person claimed after autopilot monitored them, and ICP changes
 pending or applied. The agent records its verdict per ICP in workspace item
@@ -9933,9 +9935,60 @@ Each of the three is read through `domain_db_reads._snapshot_section`: a failure
 
 `autopilot_health` also carries `extension_socket_state` with its plain meaning
 (`extension_socket.extension_socket_meaning`): only `connected` is live, whatever
-`extension_last_seen_at` says. Message calibration edits carry `edited_by` (`seller`,
+`extension_last_seen_at` says.
+
+`sending` is whether the seller is sending, the status SimpL's Home and operations page
+show: `state` (`working`, `idle`, `failing`, `not_running`, `off`), `blocker`, sends and
+failures in 24 hours, the last send and the LinkedIn state and reason
+(`simpl_core.services.seller_sending`, see *Seller sending status*; worded for the agent
+by `sending_status.sending_snapshot`). A failed read comes back through
+`_snapshot_section` as `{"error", "section": "sending"}`, and the agent then says nothing
+about sending. `likely_bottlenecks` starts with `autopilot_not_running` or
+`autopilot_failing` when `sending.state` is one of those. The snapshot's autopilot facts
+no longer read the autopilot's decision log (`sales.autopilot_activity_log`) or its
+company counters (`sales.company_metadata.autopilot_*`), which stopped when the strategy
+outreach replaced autopilot runs on 2026-12-14, nor how long ago the seller opened the
+app or the extension called: `autopilot_activity_30d`, `autopilot_yield_7d`,
+`companies_processed_recently`, `companies_blocked_by_error_threshold`,
+`eligible_companies_in_feed`, the `autopilot_error_threshold` and `extension_inactive`
+blockers, the `configured_autopilot_stale_usage_or_extension` bottleneck and the usage
+pattern's `extension_active_days` are gone. Message calibration edits carry `edited_by` (`seller`,
 `simpl_staff_in_operations`, `someone_else`, `not_recorded`); what counts as an edit is
 unchanged.
+
+## Seller sending status
+
+`simpl_core.services.seller_sending` is SimpL's one answer to "is this seller sending?",
+the one the operations page, the app's Home, the feed's Autopilot pill and the Sales
+Domain agent give (ENG-1560). It reads what went out in the last 24 hours (a send is a
+successful `linkedin.connection.sent`, `linkedin.message.sent` or `email.message.sent`
+row of `sales_outreach.outreach_events`) and what stops it, never autopilot runs:
+
+- `status.derive_sending_state` gives `working` (something went out), `failing`
+  (nothing went out, at least `SEND_FAILURE_MIN` = 5 sends failed), `not_running`
+  (LinkedIn sending stopped in a way worth an alert, or LinkedIn steps waited over a day
+  with nothing stopping them), `idle` (nothing out, nothing broken) or `off` (the
+  Autopilot switch, `outreach_prefs.active_automation`).
+- `status.derive_sending_blocker` names the first cause: `on_vacation`, `sends_held`
+  (`sales.user_outreach_held`), `extension_access_off`, `no_extension`,
+  `extension_offline`, `linkedin_stopped`, `nothing_due`.
+- `linkedin.derive_linkedin_sending` says whether a Chrome with the extension sends as
+  the seller (`running` / `stopped` / `not_needed`, with `no_linkedin_url`,
+  `wrong_linkedin_account`, `linkedin_logged_out`, `extension_not_installed` or
+  `extension_offline`), from `sales.user.extension_principal`, the extension's sockets in
+  `extension_proxy` and `extension_last_seen_at`. `linkedin_stop_alerts` waits a whole
+  sending day before a closed Chrome counts as stopped.
+- `sending_week` judges a stall in sending hours, not on the clock: the default send
+  window (08:00-19:00, Monday to Friday) in the seller's configured timezone, else
+  Europe/Rome, with that country's national public holidays off (`utils.public_holidays`).
+  A step waiting, with nothing sent, for `SENDING_DAY` (11) of those hours makes a seller
+  with nothing stopping them `not_running`; a night, a weekend or a holiday never does.
+- `queries.extension_presence_ctes`, `queries.sending_facts_ctes` and
+  `queries.seller_timezone_sql` are the SQL of the facts, as builders taking the
+  placeholders and aliases of the query they go into: simpl_api's operations fleet embeds
+  them in its page query. `read_seller_sending(conn, user_ids=…,
+  now=…)` runs them for a few sellers (`queries.SELLER_SENDING_SQL`) and returns a
+  `SellerSendingStatus` per user id; `status.sending_status_of` judges one row.
 
 ## The Operations note (Sales Domain)
 
