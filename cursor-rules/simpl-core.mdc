@@ -6380,6 +6380,9 @@ what research finds is later work. "Questions" (`request.questions`, a policy's
     `purposes` accept, set at submit and fixed; NULL only on a profile read a person
     research started (its parent's purpose applies); a read submitted alone carries its
     submit's.
+  - **`robots_check_url`** (`20261216100000`, ENG-1503): on a crawl of a host's robots.txt
+    only (`request_robots_check_url_crawl`), the URL the robots.txt's probe verdict answers
+    for (`CrawlSpec.robots_check_url`), set at submit and compared on a retry.
   - **`RequestSubmission`** (`osint.request_submission`, `20261118130000`, service_role
     only): one row per submit that admitted a request, whatever it found: `outcome`
     `created`, `joined` (the run in flight) or `fresh` (a done run within freshness), with
@@ -6617,7 +6620,13 @@ search. The seed migrations' headers explain every key (`20261112100100`, `20261
     scraper policy `research_crawl`'s `traversal.max_pages`; keep them equal). Added after
     version 1, whose versions read it at 25. The daily page budget counts each crawl at the
     active version's `pages_per_crawl` (or the pages its run admitted, when more) until its
-    inbox row finishes, then at the pages its run admitted, at least 1.
+    inbox row finishes, then at the pages its run admitted, at least 1. `probe_verdict`
+    (ENG-1503; false by default and left out of a stored document while false, so such a
+    version loads on an older simpl_core): the fleet judges each page it stores for the
+    crawl and the read returns `CrawlPageView.probe_verdict`; only a crawl under such a
+    version may name `robots_check_url`. An older simpl_core refuses a document that names
+    it, so every policy loader runs a simpl_core that knows it before a version with it true
+    is activated.
   - **profile_read** (`ProfileReadPolicy`): **one policy key per platform,
     `profile_read_<platform>`** (kind `profile_read`; seeded `profile_read_linkedin`
     version 1, inactive). A platform's key must exist and be active for its reads to run.
@@ -6904,7 +6913,15 @@ service's own database login. It admits and reads; the research worker runs ever
     rollback needs `20261212160300` and `20261212160000` rolled back first, in that order.
     The registration probe is the crawl policy `field_probe` (`20261212160100`: one page,
     `field_watch` callers, purpose `field_learning`, 300 pages a day). Both policies are
-    seeded inactive; activation needs Jackie's yes.
+    seeded inactive; activation needs Jackie's yes. Version 2 of `field_probe`
+    (`20261216100100`, inactive; ENG-1503) is version 1 with `probe_verdict` true: the
+    fleet judges each probe page it stores and the crawl read returns the verdict
+    (`CrawlPageView.probe_verdict`), so the caller reads no stored body. A robots.txt probe
+    names the feed it checks: `CrawlSpec(start_url="https://<host>/robots.txt",
+    policy_key="field_probe", robots_check_url=<feed URL on the same scheme, host and
+    port>)`. Activate version 2 only once `20261216100000` is applied, every policy loader
+    (simpl_scraping, simpl_ops, the `osint_policy` command) runs a simpl_core that knows
+    `probe_verdict`, and simpl_scraping's drainer writes the verdict.
 
 ```python
 from simpl_core.services.osint.policy_loader import PolicyLoader
@@ -6986,10 +7003,16 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   `finished_at` plus `reuse_max_age_s`), the read in flight `joined`, whoever started it, with
   its own seat; a retry compares the URL without case. Its read is the base `RequestRead`,
   whose `profile_read` event names its end and the job rows it inserted), `CrawlSpec(start_url, max_age_s,
-  policy_key)` (`max_age_s` None: the policy's `default_max_age_s`; `policy_key`, default
-  `crawl`: an active crawl policy, `book_probe` for the book discovery run's probes; the
-  request pins its version, whose `scraper_policy` the drainer seeds under once
-  simpl_scraping reads it), `SearchSpec(queries, engines,
+  policy_key, robots_check_url=None)` (`max_age_s` None: the policy's `default_max_age_s`;
+  `policy_key`, default `crawl`: an active crawl policy, `book_probe` for the book discovery
+  run's probes, `field_probe` for the field-learning register's; the request pins its
+  version, whose `scraper_policy` the drainer seeds under once simpl_scraping reads it;
+  `robots_check_url`, ENG-1503: on a crawl of a host's robots.txt, the URL on the same
+  scheme, host and port whose fetch the robots.txt's verdict answers for, kept in
+  `osint.request.robots_check_url` and compared on a retry; refused at the boundary when the
+  start URL's path is not `/robots.txt` or the URL is on another scheme, host or port, and
+  `probe_verdict_not_offered` under a crawl policy version without `probe_verdict`),
+  `SearchSpec(queries, engines,
   timelimit)`, `CompanyPeopleSearchSpec(company_id, keywords, seat_user_id)` (the people
   at a company in 1 to 5 roles, under the active `company_people_search_linkedin`: LinkedIn's
   People tab search on the seller's own seat, one page per keyword, never retried; the
@@ -7058,7 +7081,8 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   platform is disabled), `lead_profile_mismatch` (a profile read's lead stores no LinkedIn
   profile, or another than the URL), `linkedin_profile` (a fetch of a LinkedIn profile:
   submit a profile read), `linkedin_url_refused` (a fetch of a LinkedIn URL that is no named
-  company page).
+  company page), `probe_verdict_not_offered` (a crawl names `robots_check_url` under a crawl
+  policy version without `probe_verdict`: nothing would judge its robots.txt).
 - **Read** (`read(request_id, after=0, limit=200, kind=None)`): one `REPEATABLE READ READ
   ONLY` transaction; `RequestNotFound` for an id that is no request of `kind`. The stored
   pages it names (`page`) are read after that transaction is closed: each version by id
@@ -7136,8 +7160,23 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   the `crawl_page` events after the cursor, each with the `media_type` and `http_status`
   `scraping.research_crawl_page` holds. simpl_scraping's drainer fills them for stored
   pages only, so failed and skipped pages read None today; book corpus plan P2 copies the
-  fetch job's HTTP status onto failed pages (no failed page's media type is recorded). `SearchRead`: every hit with its query and
-  source.
+  fetch job's HTTP status onto failed pages (no failed page's media type is recorded). Each
+  page's `probe_verdict` (ENG-1503, `ProbeVerdict`): under a crawl policy version with
+  `probe_verdict` (field_probe from version 2), the fleet's verdict on a stored page, written
+  with the row by simpl_scraping's drainer, never later. Exactly one of two, the other left
+  out of its dump (the model refuses neither and both): `feed` (`FeedVerdict`: `format`
+  `rss`, `rdf`, `atom` or `none` (`FeedFormat`), `items`, `newest_item_at`, `blank`, a
+  `reason` of at most 200 characters) for a feed or page probe; `robots` (`RobotsVerdict`:
+  the `url` judged (a web URL of at most 2,048 characters), `answer` `allowed`,
+  `disallowed` or `unchecked` (`RobotsAnswer`), the `agents` judged (1 to 4, each of which
+  must be allowed: `simpl-scraping` and `*`), and a `reason`) for a crawl that names
+  `robots_check_url`. Every field is bounded, so the largest verdict fits the column's
+  16,384-byte check. The values are plain text, so one a later simpl_core adds reads under
+  an older one, and a key a newer writer adds is ignored; a verdict the model refuses
+  raises at the read. None on every other page: a crawl that
+  asks for none, a failed or skipped page (a robots.txt the fleet could not store: its
+  `outcome`, `failure_reason` and `http_status` say why) and a page a fleet before the
+  verdict stored. `SearchRead`: every hit with its query and source.
 - **Without events:** `heads(request_ids)` (at most 500, one query by primary key): a
   `RequestState` per id (`status`, `final`, `expired`, `last_sequence`, `deadline_at`,
   `policy_key`, `purpose`, times), an unknown id left out; read in full only the requests
@@ -7192,15 +7231,19 @@ heads = await requests.heads(open_request_ids)  # many states in one query
     once `fake.clock.advance(...)` reaches it, and the status follows its
     `StatusChanged` events; `follow` waits on the clock, so nothing really sleeps. Research
     joins the run in flight and gets a fresh done one. `set_details(request_id, pages=...,
-    resolved_subject=..., hits=...)` sets what the worker's rows would fill.
+    resolved_subject=..., hits=...)` sets what the worker's rows would fill (a crawl's
+    `CrawlPageView`s with their `probe_verdict`). A crawl keeps its `robots_check_url`, and
+    a retry naming another is refused; the fake knows no crawl policy, so queue
+    `probe_verdict_not_offered` yourself.
   - `WorkerSimulator(session_scope, bucket="osint-test-pages", store=None)`: **test
     databases only, never production** (nothing research finds is deleted, so its rows
     would stay). It writes what the research worker will write, through the real path:
     `start` (research and search claim and move to `searching`; fetch and crawl are
-    seeded), `store_page(request_id, url, html=, title=)` (a page version in
-    `scraping.pages` and `scraping.page_versions` with a test bucket and key, and the
-    research hit and inbox row, the fetch's page or one more crawl page; uploaded too when
-    `store` is given, so `StoredPageReader` reads it), `add_hit` (a search hit),
+    seeded), `store_page(request_id, url, html=, title=, probe_verdict=None)` (a page
+    version in `scraping.pages` and `scraping.page_versions` with a test bucket and key, and
+    the research hit and inbox row, the fetch's page or one more crawl page, which carries
+    `probe_verdict` as the drainer writes it (a `ValueError` for any other kind's page);
+    uploaded too when `store` is given, so `StoredPageReader` reads it), `add_hit` (a search hit),
     `resolve_page` (a research page's identity), then `finish`, `fail(reason)` or
     `time_out` (research has no `timed_out`: it fails with `RESEARCH_TIMED_OUT`). Events go
     only through the typed models and `append_request_events`; the caller reads with the
@@ -7250,8 +7293,14 @@ job reason `research` they are extracted with is simpl_scraping's
 - `ResearchCrawlPage` (`scraping.research_crawl_page`): the pages of one crawl
   (`sequence`, the relay's watermark), written by the drainer once a page's outcome is
   final; a stored page names its page version, never a text. A trigger refuses a page
-  whose inbox row is not a crawl. There is no page text table: a caller reads a page by
-  its page version's stored object.
+  whose inbox row is not a crawl. `probe_verdict` (jsonb, `20261216100000`): the fleet's
+  `ProbeVerdict` dump on a stored page of a crawl whose policy version asks for one,
+  written in the insert that copies the row (a later update would race the crawl's end),
+  judged per crawl (two probes may share one fetch of a robots.txt); its check allows, on a
+  stored page only, an object with exactly one of the keys `feed` and `robots`, holding an
+  object, of at most 16,384 bytes as text (the migration's header shows the largest valid
+  verdict is under 10,660). There is no page text table: a caller reads a page by its page
+  version's stored object.
 
 No foreign key crosses between `scraping` and `osint`: `request_id` is a plain id.
 
