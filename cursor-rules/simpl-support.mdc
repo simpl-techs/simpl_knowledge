@@ -22,7 +22,7 @@ cd simpl_support && npm run build && bash scripts/sync-vendor.sh ../simpl_sales 
 ```
 
 Add `./vendor/simpl-support/dist/**/*.{js,mjs}` to Tailwind `content`.
-Apply `migrations/001_support.sql` and expose the `support` schema in Supabase API settings.
+Apply migrations 001 through 006 in order and expose the `support` schema in Supabase API settings.
 
 ## 90% usage
 
@@ -61,7 +61,10 @@ Hosts should use `html2canvas-pro` (Tailwind v4 `oklch`) — not stock `html2can
 Until `support` is in Exposed schemas, pass `SUPPORT_APP_BRIDGE` (default in widget/inbox).
 Apply migrations `001`, `002` (app bridge), `003` (own-thread sender is user), `004` (sender
 identity), `005` (assignment and Linear issue: assignee must be staff, `set_thread_linear_issue`,
-customers lose direct INSERT/UPDATE on `support.thread`).
+customers lose direct INSERT/UPDATE on `support.thread`), `006` (idempotent staff replies,
+pending reply views, attachment events). Keep the old three-argument send RPC available.
+Control inbox selection with `threadId` and `onActiveThreadChange` for browser Back. Drafts
+stay in memory by staff and thread. Use `listPendingReplies` for read-only staff counts.
 The notify route emails only the assignee of an assigned thread, the team otherwise.
 
 ## Strict rules
