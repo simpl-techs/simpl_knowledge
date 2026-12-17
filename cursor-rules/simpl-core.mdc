@@ -4869,8 +4869,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   - *People per first plan* (`people_per_first_plan`): the mean of the people the
     customer's first planner plans committed to over 30 days, at least 1; 2 until 20 such
     plans exist.
-  - *The budget* (`first_plan_budget` -> `FirstPlanBudget`): `floor(first touches /
-    people per first plan)` first plans a UTC day. Only a unit's first plan spends it: a
+  - *The budget* (`first_plan_budget` -> `FirstPlanBudget`): `floor((first touches -
+    queued first touches) / people per first plan)` first plans a UTC day, the queued ones
+    being the invitations and emails of steps the emitter queued for a cooldown or a gap
+    (`queued_first_touches`, `FirstPlanBudget.queued`). Only a unit's first plan spends it: a
     re-plan, a reply and an acceptance never wait (`models.strategy.review.ANSWERED_AT_ONCE`).
     `pool_scope.daily_plan_budget` is dropped (`20261207210000`).
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
@@ -5270,10 +5272,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   such a step (`step_move_not_a_step`). The
   emitter re-checks a step against the legal set when it emits it, reading a connection
   whose person spoke last as one the step answers (`UnitFacts.spoke_last`), as the walk
-  does (else the branch waits
+  does. A step refused only by limits that lift with time before its window closes (a
+  cooldown, the gap after an unanswered message, a row's `min_gap_days`:
+  `legal_set.StepBlocks.lifts_at`; never a daily quota,
+  `directive_emitter.NOT_QUEUED_BLOCKS`) is queued in its branch for the same seller and
+  person (`plan_branch.queued_until`, migration `20261217120000_strategy_step_queue.sql`,
+  ENG-1565): no envelope, no turn; the emitter
+  and `companies_to_reconcile` take it up at that time, never while a turn on the unit is
+  running or due, and a step legal again goes with its window, review date and step timer
+  moved by as long as it waited. Otherwise the branch waits
   `step_not_legal` and a `step` envelope with the person and the move asks a review at
   once, or at the review when the emitter found the same person's same move not legal
-  inside the unit's review window). A version sets typed timers
+  inside the unit's review window. A version sets typed timers
   (`sales.strategy_timer`): `wake` (review date, a step window that says to review)
   starts a planning turn, and on the research date asks for a refresh of the company's
   research instead; `continue` runs the step chosen for silence with no
