@@ -4164,6 +4164,41 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   when the second search finds no town either. `answer_fits_parent`: a result whose ISO
   3166-2 codes lie outside the parent does not fit.
 
+### The geo schema: models, seed and copy (location resolution, ENG-1562)
+
+Models for simpl_api's `geo` schema (migration `20261217183000_geo_schema.sql`), and the
+two one-off loads that fill it. Nothing reads these tables yet; today's
+`geolocation.locations` stays the place companies point at until the cutover.
+
+```python
+from simpl_core.models.geo import (
+    GeoLocation, GeoLocationAnswer, GeoLocationMention, LocationKind, MentionStatus,
+)
+from simpl_core.services.geo.mention_copy import copy_chunk, copy_resume_point
+from simpl_core.services.geo.seed import seed_iso_locations
+
+report = await seed_iso_locations(session)   # SeedReport: inserted and kept, per level
+cursor = await copy_resume_point(session)     # largest id the night copy wrote, or None
+chunk = await copy_chunk(session, after=cursor, size=1000)  # CopiedChunk; caller commits
+```
+
+- `GeoLocation`: a country, region, province, town, metro area or group, with its ISO
+  code and `ancestor_ids`. `GeoLocationMention`: a text in its context (text, country,
+  level, parent code) and the location it resolved to. `GeoLocationAnswer`: one row per
+  Nominatim URL with its full result list. Kind, level, status and verdict read as
+  enums. `LocationLevel` and `Verdict` are defined in `models/resolution_vocabulary.py`,
+  which imports nothing from `simpl_core.services`, so importing `models.geo` never
+  loads the services; `location_rules` and `vocabulary` re-export them as before.
+- `seed_iso_locations` (command `simpl_core geo_seed`, run once by hand after the
+  migration): every pycountry country (alpha-3) and ISO 3166-2 subdivision, each under
+  its parent. It inserts what is missing and never touches a row it finds.
+- `copy_chunk` copies the next rows of `geolocation.locations` by id, same ids, with the
+  context a writer would pass (`mention_context`: the companies' most common city and
+  country at level town, else the old string at level any); a row already copied is
+  left alone. simpl_flow's `geo_mention_copy_flow` runs it at night. Its mentions carry
+  `source` `COPY_SOURCE` ("copy"), and the night copy resumes only from those: another
+  writer of copied rows (the location lane) uses its own source.
+
 ### Email word lists
 
 Three tables in the `mappings` schema hold the words simpl_core's email checks
