@@ -85,8 +85,12 @@ fi
 if [ ! -x "$HOME_DIR/bin/python" ]; then
   "$python" -m venv "$HOME_DIR" || fail "could not create the venv in $HOME_DIR"
 fi
+# --force-reinstall: simpl_devops sets its version after each merge, so a merge commit
+# keeps the previous version until that step lands, and pip leaves an installed package
+# whose version did not change, whatever its commit. simpl-devops has no runtime
+# dependencies, so the reinstall is cheap.
 env ${git_env[@]+"${git_env[@]}"} "$HOME_DIR/bin/python" -m pip install -q --disable-pip-version-check \
-  --upgrade "simpl-devops @ git+https://github.com/$REPO.git@$sha" \
+  --upgrade --force-reinstall "simpl-devops @ git+https://github.com/$REPO.git@$sha" \
   || fail "pip could not install $REPO at ${sha:0:12}"
 [ -x "$HOME_DIR/bin/simpl-checks" ] || fail "$REPO at ${sha:0:12} has no simpl-checks command"
 echo "$sha" >"$HOME_DIR/.simpl-devops-sha"
