@@ -14,8 +14,8 @@
 #   2. Points Claude Code at the simpl marketplace
 #   3. Installs recommended plugins (simpl-standards, simpl-memory, simpl-libraries)
 #   4. Copies the generated Cursor rules to ~/.cursor/rules/
-#   5. Installs global Cursor sessionStart → session-refresh (adapter + hooks.json merge + shared-hooks copy)
-#   6. Links org skills into ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md
+#   5. Installs global Cursor sessionStart → session-refresh and the simpl-checks hooks (adapter + hooks.json merge + shared-hooks copy)
+#   6. Links org skills into ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md, simpl-checks hooks in ~/.codex/hooks.json
 #   7. Installs simpl-checks, the checks before a push (venv in ~/.simpl/simpl-checks, Python 3.12+)
 #   8. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
 #
@@ -197,11 +197,12 @@ fi
 
 # --- 4. Codex: global skills + AGENTS.md ----------------------------------
 if [ "$HAS_CODEX" = "true" ]; then
-  say "4. Codex skills + AGENTS.md"
+  say "4. Codex skills + AGENTS.md + simpl-checks hooks"
   CODEX_SYNC="$SCRIPT_ROOT/shared-hooks/sync-codex-knowledge.js"
   if [ "$HAS_NODE" = "true" ] && [ -f "$CODEX_SYNC" ]; then
     SIMPL_CODEX_FORCE=1 node "$CODEX_SYNC" "$MARKETPLACE_CACHE"
     ok "   Skills symlinked to ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md"
+    ok "   simpl-checks hooks in ~/.codex/hooks.json: trust them once with /hooks in Codex"
   else
     warn "   Needs Node — install Node and re-run to enable Codex skills"
   fi

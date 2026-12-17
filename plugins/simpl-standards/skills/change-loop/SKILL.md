@@ -109,6 +109,14 @@ The simpl-standards plugin runs `simpl-checks` at three moments. They guide; CI 
 - After `gh pr create`, a push to a PR, or the label `simpl-merge`: how to turn the PR watcher on, once per session and PR, and, out of draft, the `simpl-checks wait` to start in the background, or that one already runs. Before `simpl-merge` goes on in a repository without lanes, it says the label merges nothing there.
 - A change to `poetry.lock` or `pyproject.toml`'s dependencies is never held back for the whole suite: that run is CI's.
 
+## Hooks in Cursor and Codex
+
+`team-bootstrap.sh` registers the same checks there, through simpl_knowledge's `scripts/shared-hooks/simpl-checks.js`. Best effort, as above; what follows takes `simpl-checks` 0.1.60 or later, which `team-bootstrap.sh` installs.
+
+- **Codex** (`~/.codex/hooks.json`, kept by every refresh): after `apply_patch` (one check for all the files of the patch), before a Bash command, after a push, and when you stop, as in Claude Code. Codex runs a new or changed hook only once your person trusts it in `/hooks`. With hooks also declared inline under `[hooks]` in `~/.codex/config.toml`, Codex warns at startup that one layer has both: move those hooks to `hooks.json`, or add ours to `config.toml` by hand.
+- **Cursor** (`~/.cursor/hooks.json`): before a shell command, as in Claude Code; after a push (`postToolUse` on Shell), only if Cursor passes that hook's answer to you; when the agent loop ends, the cards come back as a follow-up message marked as simpl-checks output, only for a change made since the conversation started (a `sessionStart` hook records it; a conversation begun before the hooks were installed gets no check). It checks the first workspace folder only: the other folders of a multi-root workspace go unchecked, and with Cursor opened on a parent folder that is not a git repository it does not run. No hook after an edit: Cursor did not pass that hook's answer to the agent (up to 3.7), so run `simpl-checks file PATH` yourself. Its terminal agent reads other hook files and gets none of these.
+- **After a push**, the hint in both says what Claude Code's cannot apply there: no PR watcher and no background `simpl-checks wait` wakes their agent when the checks end. So tell your person what is left; when they come back, read `simpl-checks pr` first. Never poll.
+
 ## If `simpl-checks` is missing
 
 The plugin installs it at session start, in the background: a venv in `~/.simpl/simpl-checks`, linked into `~/.local/bin`, from `simpl-techs/simpl_devops` main. It needs Python 3.12 or later and a `gh` login. To install it now, run `bash <this skill's folder>/../../scripts/simpl-checks/install.sh`. Command reference: the simpl_devops README, section *`simpl-checks`: the checks before a push*.
