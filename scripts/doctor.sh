@@ -110,6 +110,14 @@ if (codex) section('Codex skills + AGENTS.md', () => {
   const checks = [['PostToolUse', 'post-edit'], ['PreToolUse', 'pre-push'], ['PostToolUse', 'post-bash'], ['Stop', 'stop']];
   check(checks.every(([event, name]) => (hooks[event] || []).some(g => (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith(`codex ${name}`)))), 'simpl-checks hooks in ~/.codex/hooks.json (Codex runs them once trusted in /hooks)');
 });
+section('Simpl-Rules commit trailer', () => {
+  // git config --get exits 1 for a key that is not set.
+  const config = (key) => { try { return git(home, 'config', '--global', '--get', key); } catch { return ''; } };
+  check(config('hook.simpl-rules.command').includes('scripts/git-hooks/simpl-rules-trailer.sh') && config('hook.simpl-rules.event') === 'prepare-commit-msg', 'prepare-commit-msg hook in global git config; else re-run team-bootstrap.sh');
+  if (config('hook.simpl-rules.enabled') === 'false') console.log('  - turned off (hook.simpl-rules.enabled=false)');
+  const [major, minor] = execFileSync('git', ['version'], { encoding: 'utf8' }).match(/(\d+)\.(\d+)/).slice(1).map(Number);
+  if (major < 2 || (major === 2 && minor < 54)) console.log(`  - git ${major}.${minor} runs no config hooks: no trailer until git 2.54`);
+});
 section('Refresh status', () => {
   const file = path.join(home, '.simpl_knowledge/state.json');
   if (exists(file)) { const state = json(file); check(state.last_refresh_ok !== false, `last refresh: ${state.last_error || 'OK'}`); }

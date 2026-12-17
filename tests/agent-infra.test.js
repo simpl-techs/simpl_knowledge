@@ -202,6 +202,88 @@ describe('Codex sync and doctor', () => {
   });
 });
 
+describe('Simpl-Rules commit trailer', () => {
+  // Runs the hook as git runs a config hook with shell syntax: sh -c '<command> "$@"' <command> <args>.
+  // source: how git started the message ('message' for -m and -F, '' for the editor).
+  function prepareCommitMsg(f, origin, message, { source = 'message', inProgress, cherryPick = false, refFormat } = {}) {
+    const work = fs.mkdtempSync(path.join(f.temp, 'work-'));
+    succeeds(run(f, 'git', ['init', '--quiet', ...(refFormat ? [`--ref-format=${refFormat}`] : []), work]));
+    succeeds(run(f, 'git', ['-C', work, 'remote', 'add', 'origin', origin]));
+    if (inProgress) write(path.join(work, '.git', inProgress), '');
+    if (cherryPick) {
+      // A real CHERRY_PICK_HEAD ref, as git sets it: a file, or an entry in a reftable database.
+      const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+      const picked = run(f, 'git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit-tree', emptyTree, '-m', 'picked']);
+      succeeds(picked);
+      succeeds(run(f, 'git', ['-C', work, 'update-ref', 'CHERRY_PICK_HEAD', picked.stdout.trim()]));
+    }
+    const file = path.join(work, '.git/COMMIT_EDITMSG');
+    write(file, message);
+    const command = run(f, 'git', ['config', '--global', '--get', 'hook.simpl-rules.command']).stdout.trim();
+    const result = run(f, 'sh', ['-c', `${command} "$@"`, command, file, source], { cwd: work, env: { ...f.env, GIT_DIR: path.join(work, '.git') } });
+    return { result, text: fs.readFileSync(file, 'utf8') };
+  }
+  it('registers the hook once and leaves it off when the developer turned it off', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    succeeds(run(f, 'git', ['config', '--global', 'hook.simpl-rules.enabled', 'false']));
+
+    const again = bootstrap(f);
+
+    succeeds(again);
+    const config = run(f, 'git', ['config', '--global', '--get-regexp', '^hook\\.simpl-rules\\.']).stdout.trim().split('\n');
+    assert.equal(config.length, 3, config.join('\n'));
+    assert.ok(config.includes('hook.simpl-rules.event prepare-commit-msg'));
+    assert.ok(config.includes('hook.simpl-rules.enabled false'));
+    assert.match(config.find(line => line.startsWith('hook.simpl-rules.command')), /home with spaces\/\.simpl_knowledge\/cache\/scripts\/git-hooks\/simpl-rules-trailer\.sh/);
+  });
+  it('stamps a simpl-techs commit with the cache commit once, and keeps a stamp already there', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    const sha = execFileSync('git', ['-C', f.cache, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+    const fresh = prepareCommitMsg(f, 'git@github.com:simpl-techs/example.git', 'feat(x): add y\n\nBody.\n');
+    const stamped = prepareCommitMsg(f, 'https://github.com/simpl-techs/example.git', 'feat(x): add y\n\nSimpl-Rules: 0000000000000000000000000000000000000000\n');
+
+    succeeds(fresh.result);
+    assert.equal(fresh.text, `feat(x): add y\n\nBody.\n\nSimpl-Rules: ${sha}\n`);
+    assert.equal(stamped.text, 'feat(x): add y\n\nSimpl-Rules: 0000000000000000000000000000000000000000\n');
+  });
+  it('leaves other repositories, messages still to be written in the editor, rebases and cherry-picks alone', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    const simpl = 'https://github.com/simpl-techs/example.git';
+    const verbose = '\n# Please enter the commit message for your changes.\n# ------------------------ >8 ------------------------\ndiff --git a/a b/a\n+x\n';
+
+    const cases = [
+      prepareCommitMsg(f, 'https://github.com/example-org/simpl-techs-fork.git', 'feat: elsewhere\n'),
+      prepareCommitMsg(f, simpl, verbose, { source: '' }),
+      prepareCommitMsg(f, simpl, 'Summary:\n\nWhy:\n', { source: 'template' }),
+      prepareCommitMsg(f, simpl, 'fix: picked\n', { cherryPick: true }),
+      prepareCommitMsg(f, simpl, 'fix: picked in reftable\n', { cherryPick: true, refFormat: 'reftable' }),
+      prepareCommitMsg(f, simpl, 'fix: rebased\n', { inProgress: 'rebase-merge/head-name' }),
+    ];
+
+    for (const { result } of cases) succeeds(result);
+    assert.deepEqual(cases.map(c => c.text), ['feat: elsewhere\n', verbose, 'Summary:\n\nWhy:\n', 'fix: picked\n', 'fix: picked in reftable\n', 'fix: rebased\n']);
+  });
+  it('lets the commit through without a trailer when the script or the cache is gone', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    fs.rmSync(path.join(f.cache, '.git'), { recursive: true });
+
+    const noCache = prepareCommitMsg(f, 'https://github.com/simpl-techs/example.git', 'fix: a\n');
+    fs.rmSync(path.join(f.cache, 'scripts/git-hooks'), { recursive: true });
+    const noScript = prepareCommitMsg(f, 'https://github.com/simpl-techs/example.git', 'fix: a\n');
+
+    succeeds(noCache.result);
+    assert.equal(noCache.text, 'fix: a\n');
+    assert.match(noCache.result.stderr, /simpl-rules: no commit in .*; Simpl-Rules trailer not added/);
+    succeeds(noScript.result);
+    assert.equal(noScript.text, 'fix: a\n');
+  });
+});
+
 describe('session refresh', () => {
   it('fetches a newer real commit and updates rules, copied hooks, skills and context', () => {
     const f = fixture();

@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/simpl-techs/simpl_knowledge/main/sc
 
 If `curl` returns 404, the repo is likely **private** — use the local `bash scripts/team-bootstrap.sh` path or pipe from the GitHub API with `gh auth token` (see `docs/human/QUICKSTART.md`).
 
-`team-bootstrap.sh` installs the three global Claude plugins via CLI and sets `autoUpdate: true`. The human does not type `/plugin` commands. It also links the org skills into `~/.agents/skills` + `~/.codex/skills` and writes the managed block in `~/.codex/AGENTS.md` when Codex is detected.
+`team-bootstrap.sh` installs the three global Claude plugins via CLI and sets `autoUpdate: true`. The human does not type `/plugin` commands. It also links the org skills into `~/.agents/skills` + `~/.codex/skills` and writes the managed block in `~/.codex/AGENTS.md` when Codex is detected, and registers the global git hook that adds `Simpl-Rules: <sha>` to commits in simpl-techs repos (git 2.54 or later; off: `git config --global hook.simpl-rules.enabled false`).
 
 ### Case B: Partial install
 Only some pieces present. Install the missing ones explicitly — don't blindly re-run bootstrap, show the user exactly what will change.

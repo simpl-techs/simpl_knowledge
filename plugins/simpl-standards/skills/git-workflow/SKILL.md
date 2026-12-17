@@ -37,6 +37,7 @@ Keep fixes from review or CI on the same task's branch and PR. For a new task, s
 - After an interruption or a local preview, resume from the task's worktrees when implementation is authorized. Recheck the current workflow and finish any missing commits, pushes and PRs without waiting for another request. Leave unrelated edits alone. Respect an explicit request to keep the work local.
 - If publication is blocked, report the exact blocker, the worktree path, the branch or detached commit and what still needs to reach a PR. Keep the task open until those changes are accounted for.
 - Commit messages may end with a `Co-Authored-By: Claude …` trailer. No other generated-by lines (e.g. "🤖 Generated with Claude Code").
+- In simpl-techs repos a git hook from `team-bootstrap.sh` adds `Simpl-Rules: <sha>` to each commit whose message comes from `-m` or `-F`, and to merges (not to rebases or cherry-picks): the simpl_knowledge commit the machine's rules came from, so a break can be traced to stale rules. It names no tool. Never write it yourself and never remove it.
 - Never invent Linear or GitHub issue ids in commits or PR bodies.
 
 ## Branches and flow

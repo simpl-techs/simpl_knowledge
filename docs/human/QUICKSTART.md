@@ -50,6 +50,8 @@ Verifica accesso: `gh repo view simpl-techs/simpl_knowledge`.
 
 Lo script rileva da solo quali strumenti hai (Claude Code, Cursor, Codex) e configura solo quelli. È idempotente: rieseguilo per forzare un refresh.
 
+Il bootstrap registra anche un hook git globale (`hook.simpl-rules` in `~/.gitconfig`, git 2.54 o successivo): nei repo simpl-techs ogni commit con messaggio da `-m` o `-F`, e ogni merge, riceve il trailer `Simpl-Rules: <sha>` (non i commit scritti nell'editor, i rebase e i cherry-pick), il commit di `simpl_knowledge` da cui vengono le regole sulla macchina. Gira accanto agli hook del repo, senza toccare `core.hooksPath`. Per spegnerlo: `git config --global hook.simpl-rules.enabled false` (senza `--global` per un solo repo); il bootstrap non lo riaccende.
+
 Prerequisiti: Git, Node e Python 3 disponibili nel terminale, più accesso Git al repository privato. Le regole Cursor arrivano dalla cache Git autenticata. `--dry-run` mostra il piano senza scrivere file. Il bootstrap termina con `doctor.sh`: un errore restituisce un codice diverso da zero. `install-team.sh` usa lo stesso installer.
 
 La cache condivisa è `~/.simpl_knowledge/cache`. Il bootstrap sposta la vecchia `~/.claude/plugins/cache/simpl_knowledge` in un backup e aggiorna i link: la pulizia automatica della cache plugin Claude può cancellare file da quel vecchio percorso. I PC già configurati devono eseguire questo bootstrap una volta dopo il merge della migrazione.
