@@ -5107,7 +5107,15 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   those that also run the pinned walk (`agent_framework.pinned_walk_users()`): a seat lent
   by an unpinned customer never carries the plan's directives. `PlanContext.identities`
   holds only those, so the legal set offers no play to another identity and the check
-  refuses a branch on one (`identity_not_available`). The dossier lists every identity of
+  refuses a branch on one (`identity_not_available`). Since 2026-12-17 (ENG-1590) it is
+  per unit (`CompanyReads.unit_writers`, `PlanWriter.writing_identities(company)`): of
+  those, the ones on the unit's ICP (assigned to it with that ICP's Autopilot on, as the
+  autopilot's eligibility reads it; owning the ICP is not working it; or an identity lent
+  for it) write anyone at the company; any other writes only the people it already
+  invited or wrote to there (a send, or a message in the thread, on its connection to a
+  named person, claimed or handed back; a like is not one; `PlanContext.writes_only_to`,
+  refused otherwise with `identity_not_available`). A unit with no ICP keeps every writer, and
+  the dossier's `sends_on_its_own` follows the unit's set. The dossier lists every identity of
   the customer, flagged (`IdentityView.sends_on_its_own`): a thread it wrote keeps its
   ref, and its extension still reads and searches. Until 2026-12-14 only identities with
   `auto_approval.enabled` true also wrote, so a seller who approves by hand got no plans.
@@ -5696,8 +5704,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `touches_counted_from`. A directive re-created on a carried branch finds its
     predecessor through the branch lineage and keeps the budget start. A live branch past
     its review date, or on an identity that no longer writes the customer's branches
-    (`PlanWriter.writing_identities`: lent to another customer, or no longer sending on
-    its own), is not carried: the draft's own values stand, its identity included, and
+    (`PlanWriter.writing_identities`: lent to another customer, no longer sending on
+    its own, or off the unit's ICP with no conversation with the person), is not carried: the draft's own values stand, its identity included, and
     the write is a change, never kept as unchanged. The check reads a live branch on
     such an identity as waiting for this review (`LiveBranch.waiting`): the plan may
     change its play or drop it with no change reason, whatever its step's window. So
