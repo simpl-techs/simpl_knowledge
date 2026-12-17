@@ -7298,7 +7298,8 @@ heads = await requests.heads(open_request_ids)  # many states in one query
   already there together, where the read's `osint.request.lead_experience_ids` names only
   the rows it inserted; `seat_answer_key` is where a seat's answer
   that could not be used is kept, when the read went on to its next reader.
-- **Test doubles** (`services/osint/testing.py`), shipped with the package:
+- **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
+  is `simpl_core.testing.FakeClock`, still importable from here):
   - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
     `latest`, `history`, and the watch calls above); type your dependency with it.
     `OsintRequests` implements it.
@@ -10718,6 +10719,17 @@ poetry run ruff check .
 The DB-backed tests need Docker running (an ephemeral Postgres via testcontainers)
 and a `psql` client on `PATH` (the schema is applied with `psql`). On macOS,
 `export PATH="/opt/homebrew/opt/libpq/bin:$PATH"` before running the suite.
+
+**Time in tests (`simpl_core.testing`), for every repo.** A test that reads the wall
+clock, sleeps, or asserts how long something took fails on a slow CI machine and passes
+on its rerun. Import `from simpl_core.testing import FakeClock, wait_until`:
+`FakeClock(start=...)` has `now()`, `monotonic()`, `advance(seconds)` and an async
+`sleep(seconds)` that only moves the clock; pass those to the code under test where it
+would read `datetime.now`, `time.monotonic` or `asyncio.sleep`. `await wait_until(check,
+seconds=5.0)` polls an async `check()` until it returns a truthy value and returns it,
+for work done in the background; `seconds` only bounds the wait (`TimeoutError`). In
+simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
+`FakeClock`.
 
 ## Agent memory
 
