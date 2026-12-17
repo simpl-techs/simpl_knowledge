@@ -22,7 +22,7 @@ cd simpl_support && npm run build && bash scripts/sync-vendor.sh ../simpl_sales 
 ```
 
 Add `./vendor/simpl-support/dist/**/*.{js,mjs}` to Tailwind `content`.
-Apply migrations 001 through 006 in order and expose the `support` schema in Supabase API settings.
+Apply migrations 001 through 007 in order and expose the `support` schema in Supabase API settings.
 
 ## 90% usage
 
@@ -66,6 +66,15 @@ pending reply views, attachment events). Keep the old three-argument send RPC av
 Control inbox selection with `threadId` and `onActiveThreadChange` for browser Back. Drafts
 stay in memory by staff and thread. Use `listPendingReplies` for read-only staff counts.
 The notify route emails only the assignee of an assigned thread, the team otherwise.
+
+## Ask handoffs (007)
+
+Apply 007 before upgrading the hosts. Pass `initialThreadId` to SupportLauncher for a private
+link. The widget verifies the selected author and tenant. A missing thread never falls back to
+another conversation. Staff must explicitly acknowledge the latest Ask request before closing
+it. Assignment, reading or replying does not acknowledge or resume outbound activity. The
+notification queue and request linkage are backend-only. Dashboard reads verified associations
+through `app.support_ask_requests`, never from user-authored message metadata.
 
 ## Strict rules
 
