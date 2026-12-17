@@ -5194,7 +5194,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `request_user_feedback` row in `PENDING_APPROVAL` on any of the customer's connections to
   them, not stamped `payload.plan_step`), no message, email or invitation to them is legal,
   so the emitter holds such a step until the seller answers; a play on them stays legal. A
-  card a plan step's walk wrote (stamped) is that step's row and holds nobody. A person
+  card a plan step's walk wrote (stamped) is that step's row and holds nobody. An email
+  to a person is legal only while an identity acting on them (their live branch's, else
+  any) has an address it may use or can have one looked up
+  (`reach.unreachable_by_email`, with the walk's purchase gates `reach.lookup_refused`:
+  an email connection, a stage that sends email, not lent, no `email_lead_given_only`);
+  else the step is refused `no_address` (`StepBlock.NO_ADDRESS`), and the plan check refuses
+  `email_unreachable` a branch whose identity is such a pair with the person and that
+  writes by email only or has an email step still to come
+  (`plan_check.email_steps_unreached`). Where a person's address
+  lookup stands is a fact (`person.email_lookup.status`: `not_asked`, `in_flight`,
+  `found`, `found_none`; `person.email_lookup.days_since`; `reach.email_lookups`), also on
+  `PersonView.email_lookup` / `email_lookup_asked_at` and in `strategy_person` (ENG-1565). A person
   who said no or opted out gets one closing answer to their own no: while the message the
   walk read as their refusal or opt-out (`lead.declined`) is the last one on a connection,
   and for `hard_limits.CLOSING_ANSWER_WINDOW` (7 days) after it
