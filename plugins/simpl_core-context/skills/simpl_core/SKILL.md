@@ -6291,8 +6291,9 @@ Three small public surfaces back `simpl_scraping`; any consumer may read them.
 `migrations/20261110_scraping_drop_extraction_publications_config_idx.sql`,
 `migrations/20261110b_scraping_pages_extraction_marker.sql`,
 `migrations/20261112160000_scraping_drop_extracted_entities.sql`,
-`migrations/20261120120000_scraping_drop_page_versions_observed_idx.sql` and
-`migrations/20261207150000_scraping_page_version_queue.sql`:
+`migrations/20261120120000_scraping_drop_page_versions_observed_idx.sql`,
+`migrations/20261207150000_scraping_page_version_queue.sql` and
+`migrations/20261217150000_scraping_drop_page_versions.sql`:
 
 - `ScrapingPage` (`scraping.pages`): one row per `(canonical_url, representation)`.
   `latest_version_id` names the newest observed raw response. `extraction_queued_*`
@@ -6305,29 +6306,26 @@ Three small public surfaces back `simpl_scraping`; any consumer may read them.
   it is the usual one (the page's `canonical_url`, 200, `text/html`): read them through
   `latest_response(page)` (`LatestResponse`, or None on a page with no latest columns).
   A page back on content seen before carries that version's first-seen response, as a
-  reader of the version sees it. All seven are NULL on a page not saved since, until
-  simpl_scraping's backfill sets them, and a save on a build without them moves the
-  pointer alone (they then describe the version before until the backfill rewrites
-  them). The bucket and encoding are the archive's.
+  reader of the version sees it. All seven are NULL only on a page never saved
+  (simpl_scraping's fill set them on every page saved before they existed, finished
+  2026-12-17). The bucket and encoding are the archive's.
   A reader of a page's latest copy selects `latest_columns()` (expressions over
   `ScrapingPage`: content hash, final URL, status, media type) or, in text SQL,
-  `latest_columns_sql("p")`: the `page_versions` row the pointer names while that table
-  exists, then the page's own columns (the probe goes with the table). Anything else of a
-  version (headers, sizes, stored location of an older one) is read by id through
-  `PageVersionReader`, never inside a transaction.
+  `latest_columns_sql("p")`: the page's own columns, the usual response filled in.
+  Anything else of a version (headers, sizes, stored location of an older one) is read by
+  id through `PageVersionReader`, never inside a transaction.
 - `ScrapingPageVersionQueued` (`scraping.page_version_queue`, 0.8.723): the versions the
-  row store does not hold yet, each a `page_versions` row with its page's
+  row store does not hold yet, each with every column of a version and its page's
   `canonical_url`, `representation` and `host`. Logged; only inserted and deleted.
-- `ScrapingPageVersion` (`scraping.page_versions`): immutable. It stores a reference to
-  the object holding the response (bucket, key, version id, stored SHA-256 and size),
-  never the body. The database rejects UPDATE. Its only indexes are `id`,
-  `(page_id, id)` and `(page_id, artifact_kind, content_sha256)`: read a page's versions
-  by `page_id` and sort them (about 1.7 per page), and reach the newest through
-  `pages.latest_version_id`. Nothing indexes `observed_at` since `20261120120000`.
 - `ScrapingExtractionPublication` (`scraping.extraction_publications`): one receipt per
   extraction job. The table is unlogged: a Postgres crash or a backup restore empties
   it, so treat a receipt as a recent record, never as proof a version was extracted
   (the extraction job's status is that record). A read replica cannot read it.
+
+`ScrapingPageVersion` is gone, and `20261217150000` drops `scraping.page_versions` (every
+version saved before the row store took over, copied there by the backfill and checked
+against it on 2026-12-17) with its two trigger functions. Apply it only once every host
+runs a build without it; its header lists the checks.
 
 `ScrapingExtractedEntity` is gone (0.8.381), and `20261112160000` drops
 `scraping.extracted_entities`, archived to Parquet first. simpl_scraping's README says
@@ -6354,11 +6352,9 @@ for the row store in the same transaction (below).
 (`ExtractionQueued`, or None), read from the row the observation locked;
 `record_extraction_queued` replaces it in the caller's transaction.
 
-Pages and versions may be deleted. Deleting a page deletes its versions; deleting the
-version `latest_version_id` names moves the pointer to the newest remaining raw
-response, or clears it. A receipt's `page_version_id` and an entity's
-`source_page_version_id` read `None` once their version is gone. Stored objects are
-not deleted with the rows.
+Pages may be deleted. Their versions stay where they are, in the queue or the row store
+(neither names a page through a foreign key), and so do the stored objects. A receipt's
+`page_version_id` names its version by id, without a foreign key.
 
 `simpl_scraping`'s queue schema depends on these migrations being applied first.
 
@@ -6366,19 +6362,17 @@ not deleted with the rows.
 
 `simpl_core.scraping_record` (0.8.723): Postgres keeps each page's last version observed,
 the row store every version, in the dataset `scraping_page_versions` (`NAME`, `VERSION`
-1, `SHARDS` 16; key the version id; every `page_versions` column plus the page's
+1, `SHARDS` 16; key the version id; every column of a version plus the page's
 `canonical_url`, `representation`, `host`; btree on `page_id`; headers as canonical JSON
 text). `version_row(row)` and `stored_version(row)` convert; `StoredPageVersion` carries
-`page_versions`' columns under their names.
+a version's columns under their names.
 
 - **Read a version by id only through `PageVersionReader(session_scope, config=None,
   pinned=False)`**: `await reader.versions(ids)` (a dict by id, missing ids left out) or
-  `reader.version(id)`. It reads the queue, then `scraping.page_versions` (while it
-  exists: every version until the cutover, the older ones after), in one short session,
-  then the row store (`ROW_STORE_URI`) for the rest, after the session is closed. So a
-  switched reader reads no bucket before the cutover and needs no backfill to have run;
-  the `page_versions` read goes with the table's drop. A pinned reader re-reads
-  what its pinned tables miss from the latest ones. The reader opens the tables from
+  `reader.version(id)`. It reads the queue in one short session, then the row store
+  (`ROW_STORE_URI`) for the rest, after the session is closed: every host that reads a
+  version the writer has moved needs `ROW_STORE_URI` and read access to its bucket. A
+  pinned reader re-reads what its pinned tables miss from the latest ones. The reader opens the tables from
   these constants, not the catalog: a reading process needs read access to the bucket,
   no grant on `row_store`. Never open the tables by name elsewhere.
 - **The writer** is simpl_scraping's (`scraping_worker`): `record_queued(session_scope,
@@ -6388,23 +6382,6 @@ text). `version_row(row)` and `stored_version(row)` convert; `StoredPageVersion`
   `queue` (a session to a `QueuedRows`: `oldest`, `delete`, `oldest_created_at`, rows with
   an `id`) and `rows` (a batch to its rows, one a key) default to the page versions'; the
   Google Maps reviews pass their own.
-- **The first fill**: `backfill.backfill_page_versions(session_scope, dataset, catalog,
-  before=, end_block=, blocks_per_append=, blocks_per_read=, pause_s=, max_ranges=,
-  max_runtime_s=)`
-  appends `page_versions` rows created before `before`, and later ones the queue does
-  not hold (an older build's), by heap-block ranges (TID range scans joined to `pages`),
-  resumable from the catalog's committed run ids (`RowStoreCatalog.committed_runs`);
-  `heap_blocks(session_scope)` and `index_backfilled(dataset)` go with it. Run it before
-  the writer ever starts (`append_new` looks no key up), with `before` after every
-  fetcher queues its versions: it raises `RuntimeError` once the catalog holds a commit
-  that is not a backfill range (`RowStoreCatalog.committed_outside`), or while an open
-  commit is left on a shard.
-- **The check**: `check.check_sample(session_scope, reader, sample_percent=0.01,
-  limit=10_000)` samples `page_versions` (`TABLESAMPLE SYSTEM`, `limit` rows in random
-  order) and looks each version up in the queue, then the row store
-  (`reader.stored_rows(ids)`, the row store alone, every row of a key); its `RecordCheck`
-  lists the ids `missing`, `different` (fields by id) and `duplicated` (rows by id). The
-  drop waits for a clean one.
 - `ShardedDataset.append_new(rows, run_id=, skip_shards=)` (0.8.723) appends to each
   shard the rows touch but the skipped ones; `RowStoreCatalog.committed_runs(datasets,
   version, run_prefix=)` gives, by run id, the shards holding a committed commit of it.
@@ -6937,7 +6914,7 @@ service's own database login. It admits and reads; the research worker runs ever
     `osint.search_call` and `osint.research_source` SELECT; `scraping.research_inbox`
     SELECT, INSERT of fetch and crawl rows only (a RESTRICTIVE rule,
     `osint_caller_inbox_kinds`, `20261123120000`); `scraping.research_crawl_page`, `scraping.pages`,
-    `scraping.page_versions` and `scraping.page_version_queue` (`20261207150000`) SELECT
+    and `scraping.page_version_queue` (`20261207150000`) SELECT
     (page metadata of every page, since research may reuse the landing crawl's copy; never
     text).
   - EXECUTE on three SECURITY DEFINER functions, which run with their owner's rights:
@@ -7197,11 +7174,10 @@ heads = await requests.heads(open_request_ids)  # many states in one query
 - **Read** (`read(request_id, after=0, limit=200, kind=None)`): one `REPEATABLE READ READ
   ONLY` transaction; `RequestNotFound` for an id that is no request of `kind`. The stored
   pages it names (`page`) are read after that transaction is closed: each version by id
-  through `PageVersionReader` (the queue, `page_versions` until it is dropped, then the row
-  store), its page's last fetch from `scraping.pages` by id. A version never changes; the
-  last fetch may be newer than the snapshot. `OsintRequests(session_scope, policies,
-  versions=None)` builds that reader over `session_scope`; once `page_versions` is dropped,
-  a reading host needs `ROW_STORE_URI` and read access to its bucket. A version no store
+  through `PageVersionReader` (the queue, then the row store), its page's last fetch from
+  `scraping.pages` by id. A version never changes; the last fetch may be newer than the
+  snapshot. `OsintRequests(session_scope, policies, versions=None)` builds that reader over
+  `session_scope`; a reading host needs `ROW_STORE_URI` and read access to its bucket. A version no store
   holds raises `LookupError`. Every read
   (`RequestRead`): status and reason, `final` (the stored status is final), `expired` (past
   `deadline_at` while the stored status is not: no worker may claim it, so it has ended),
@@ -7356,7 +7332,8 @@ heads = await requests.heads(open_request_ids)  # many states in one query
     would stay). It writes what the research worker will write, through the real path:
     `start` (research and search claim and move to `searching`; fetch and crawl are
     seeded), `store_page(request_id, url, html=, title=, probe_verdict=None)` (a page
-    version in `scraping.pages` and `scraping.page_versions` with a test bucket and key, and
+    version saved as the fetchers save one (`scraping.pages` and the version queue) with a
+    test bucket and key, and
     the research hit and inbox row, the fetch's page or one more crawl page, which carries
     `probe_verdict` as the drainer writes it (a `ValueError` for any other kind's page);
     uploaded too when `store` is given, so `StoredPageReader` reads it), `add_hit` (a search hit),
