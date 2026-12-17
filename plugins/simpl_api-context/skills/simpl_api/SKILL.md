@@ -9,6 +9,14 @@ description: |
 > **Maintained by**: the `simpl_api` repo, auto-synced to simpl_knowledge.
 > **Source of truth**: `simpl-techs/simpl_api/.agent/SKILL.md`
 
+### Ask SimpL receipts
+
+Customer chat supports a stable client_request_id and an authenticated receipt lookup.
+The stream publishes committed answers. A proposal, an accepted queue item, a verified
+change and a human acknowledgement have different meanings. Account commands use the
+stored assistant message ID and exact parameters. See docs/ask-intake.md and
+docs/ask-support.md for the API contract, pending decisions and activation order.
+
 Payment frequency is separate from cost allocation: `payment_frequency` is `one_time`, `monthly`, `annual`, or null (unknown). Vendor assignments and manual expense batches persist it; classification carries it to the ledger and preserves manual decisions. It does not generate future transactions or require an end date. Existing decisions remain null; `covers_months` is never interpreted as cadence. Apply the additive `roi_payment_frequency` migration before deploying the updated Core/API.
 
 Google Play descriptors resolve to `google play` before bank references are stripped; Google Cloud descriptors, with or without a star, resolve to `google cloud`. Play and unidentified Google charges are proposed for purchase-by-purchase review. Do not infer an app or payment frequency from the amount.
