@@ -205,11 +205,18 @@ describe('Codex sync and doctor', () => {
 describe('Simpl-Rules commit trailer', () => {
   // Runs the hook as git runs a config hook with shell syntax: sh -c '<command> "$@"' <command> <args>.
   // source: how git started the message ('message' for -m and -F, '' for the editor).
-  function prepareCommitMsg(f, origin, message, { source = 'message', inProgress } = {}) {
+  function prepareCommitMsg(f, origin, message, { source = 'message', inProgress, cherryPick = false, refFormat } = {}) {
     const work = fs.mkdtempSync(path.join(f.temp, 'work-'));
-    succeeds(run(f, 'git', ['init', '--quiet', work]));
+    succeeds(run(f, 'git', ['init', '--quiet', ...(refFormat ? [`--ref-format=${refFormat}`] : []), work]));
     succeeds(run(f, 'git', ['-C', work, 'remote', 'add', 'origin', origin]));
     if (inProgress) write(path.join(work, '.git', inProgress), '');
+    if (cherryPick) {
+      // A real CHERRY_PICK_HEAD ref, as git sets it: a file, or an entry in a reftable database.
+      const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+      const picked = run(f, 'git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit-tree', emptyTree, '-m', 'picked']);
+      succeeds(picked);
+      succeeds(run(f, 'git', ['-C', work, 'update-ref', 'CHERRY_PICK_HEAD', picked.stdout.trim()]));
+    }
     const file = path.join(work, '.git/COMMIT_EDITMSG');
     write(file, message);
     const command = run(f, 'git', ['config', '--global', '--get', 'hook.simpl-rules.command']).stdout.trim();
@@ -252,12 +259,13 @@ describe('Simpl-Rules commit trailer', () => {
       prepareCommitMsg(f, 'https://github.com/example-org/simpl-techs-fork.git', 'feat: elsewhere\n'),
       prepareCommitMsg(f, simpl, verbose, { source: '' }),
       prepareCommitMsg(f, simpl, 'Summary:\n\nWhy:\n', { source: 'template' }),
-      prepareCommitMsg(f, simpl, 'fix: picked\n', { inProgress: 'CHERRY_PICK_HEAD' }),
+      prepareCommitMsg(f, simpl, 'fix: picked\n', { cherryPick: true }),
+      prepareCommitMsg(f, simpl, 'fix: picked in reftable\n', { cherryPick: true, refFormat: 'reftable' }),
       prepareCommitMsg(f, simpl, 'fix: rebased\n', { inProgress: 'rebase-merge/head-name' }),
     ];
 
     for (const { result } of cases) succeeds(result);
-    assert.deepEqual(cases.map(c => c.text), ['feat: elsewhere\n', verbose, 'Summary:\n\nWhy:\n', 'fix: picked\n', 'fix: rebased\n']);
+    assert.deepEqual(cases.map(c => c.text), ['feat: elsewhere\n', verbose, 'Summary:\n\nWhy:\n', 'fix: picked\n', 'fix: picked in reftable\n', 'fix: rebased\n']);
   });
   it('lets the commit through without a trailer when the script or the cache is gone', () => {
     const f = fixture(['codex']);

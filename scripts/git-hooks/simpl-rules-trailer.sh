@@ -28,9 +28,12 @@ esac
 
 # A rebase or cherry-pick commits a change written earlier, maybe by someone else: a
 # trailer it has stays, and one it lacks is not made up from this machine's rules.
-for marker in rebase-merge rebase-apply CHERRY_PICK_HEAD; do
+for marker in rebase-merge rebase-apply; do
   [ ! -e "$(git rev-parse --git-path "$marker" 2>/dev/null)" ] || exit 0
 done
+# CHERRY_PICK_HEAD is a ref, not always a file: a reftable repository keeps it in its
+# ref database, where a file test never finds it.
+if git rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null 2>&1; then exit 0; fi
 
 [ -n "$(git stripspace --strip-comments < "$message" 2>/dev/null)" ] || exit 0
 
