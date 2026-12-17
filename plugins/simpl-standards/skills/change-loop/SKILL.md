@@ -23,8 +23,9 @@ The same loop for every agent and every person driving one. The checks give fact
 
 - Run `simpl-checks ready` in the repository. It fetches the default branch and works on the working copy as it is, untracked files included: the checks CI runs that need no CI run, ruff on the lines you added (CI's `lint` job), the other open PRs when the diff adds a migration or changes `pyproject.toml`, and the tests the change selects.
 - Run the tests through `simpl-checks tests` or `ready`, not pytest by hand: the hooks know only the runs it records. If its pytest cannot load the repository's packages, point it at the right one (`--pytest`, `SIMPL_CHECKS_PYTEST`).
+- A run that ran nothing (no report, or none of the selected tests in it) makes `ready` answer `fix`: check the test command. The one exception is pytest's exit 5 when the repository's own pytest configuration deselects every selected test and none was expected: that is clean, with a note. CI fails a shard that expected tests but collected none.
 - Push only when it answers `next: push` (exit 0). On `fix` (exit 1), fix what each card says and run it again. On exit 2 it could not run: say why, and push; the PR runs everything.
-- Never push to find out what CI says about something `ready` can tell. A PR round costs a full CI run, a local check seconds.
+- Never push to find out what CI says about something `ready` can tell. A push costs a full CI run, a local check seconds.
 - Tests that use the database fixture need Docker. Without it `ready` names them and leaves them to the PR. A failure with an open `main-broken` issue was there before your change: it does not hold your push, and *A broken main* below says who fixes it.
 - Above 100 selected test files, or the whole suite, `ready` and `tests` run none and say so: the PR's CI runs them in parallel shards, faster than here (`--run-all` runs them here anyway). Push; the verdict tells you.
 - As in CI, a test that fails is run once more. One that passes then is flaky: listed, never yours to fix, and it does not fail `ready` or the verdict.
@@ -36,7 +37,7 @@ The same loop for every agent and every person driving one. The checks give fact
 
 ## Review before the push
 
-A change lanes' rules colour yellow or red (server code, logic, data, money, sends, access, configuration; `ready` shows the colour) is read by an agent that did not write it before it leaves your machine. `ready` answers `fix` until a round is recorded. A green change (page look, copy, docs, tests, a version bump) needs none, nor does a change in a repository with no lane rules (`ready` shows it no colour). A file added after a round, or a branch name used again after its change merged, asks for a new round.
+A change lanes' rules colour yellow or red (server code, logic, data, money, sends, access, configuration; `ready` shows the colour) is read by an agent that did not write it before it leaves your machine. `ready` answers `fix` until a round is recorded. A green change (page look, copy, docs, tests, a version bump) needs none, nor does a change in a repository with no lane rules (`ready` shows it no colour). A file added after a round, or a branch name used again after its change merged, asks for a new round. Once a round is recorded, a change that only moves the version line of `package.json`, `package-lock.json` or a `.claude-plugin` manifest (`plugin.json`, `marketplace.json`) asks for none.
 
 1. On the change's branch (on a detached HEAD `review` asks you to create it first: a round belongs to the branch), run `simpl-checks review --request -` with what your person asked, as they wrote it, on stdin through a quoted heredoc, so backticks and `$` in their words stay text:
 
@@ -53,7 +54,7 @@ A change lanes' rules colour yellow or red (server code, logic, data, money, sen
 5. A second round only when your fixes changed what the code does beyond the findings: step 1 again, with a new fresh agent. Two rounds at most; what is left is for the pull request's reviewer.
 6. Put `simpl-checks review --summary` in the pull request's description.
 
-Where no fresh agent can run (a tool with no subagents), `simpl-checks review --skip "<why>"` records that, and the summary says so. Merging main into the branch keeps its rounds.
+Where no fresh agent can run (a tool with no subagents), `simpl-checks review --skip "<why>"` records that, and the summary says so. Merging main into the branch keeps its rounds, except for a yellow or red file of the change that main changed too: that one asks for a new round.
 
 While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for the whole change, `simpl-checks tests --list` for what the change selects and why, `simpl-checks tests` to run them. Every command takes `--json`.
 
@@ -79,7 +80,7 @@ Lanes writes one verdict per head commit: the status `simpl/checks` and one comm
 | `wait_for_approval` | stop: yellow, red or passed by an override, so a core member reviews and merges. When steps wait on that merge, start the `simpl-checks wait … --merged` command the ended wait printed, in the background: it ends when they merge or close it (up to three days, then it prints how to go on) |
 | `mark_ready` | a draft with nothing failing: when the change is done and `ready` answers `push`, mark it ready (`gh pr ready`); its tests run then |
 | `merged` | do now what waited on the merge (a relock, a deploy) and tell your person what you did; with nothing waiting, done |
-| `hand_off` | stop: write in the PR what you tried and what is left, and tell your person |
+| `hand_off` | stop: write in the PR what you tried and what is left, and tell your person. CI still runs on every push, and nothing blocks a merge: a person takes it from there |
 
 ## A broken main
 
@@ -94,7 +95,7 @@ An open `main-broken` issue means main fails that test for everyone: every PR th
 ## Rules
 
 - **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. Where lanes runs (the PR has a comment by `simpl-lanes[bot]`), a merge your person asked for is the label `simpl-merge`, added at once even while the checks run: lanes squash-merges the PR when the verdict on its head says `merge`, and never on red. No approval click and no `--admin` are needed. In a repository without lanes, `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
-- **Rounds are capped.** `max_pr_rounds` (3 unless the repository's policy says otherwise) counts pushes after the first verdict. At the cap the verdict says `hand_off`.
+- **Rounds are capped.** A round is a push that answers a failure: the verdict before it said `fix` or `hand_off`, or a job of the running checks had already failed. Any other push costs nothing, whatever it carries (merging main, a version bump, new code): one after a clean verdict (`merge`, `wait_for_approval`), or while the checks still run with nothing failed. `max_pr_rounds` (3 unless the repository's policy says otherwise) counts the rounds; a failing verdict with none left says `hand_off`.
 - **The stop condition is facts.** `simpl/checks` passing ends the loop. The notes in lanes' comment and the reviewer's findings are advice: act on the ones you agree with, never loop on them.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
 - **Picking up an existing PR.** Read `simpl-checks pr N --json` for the same facts the author's agent had. Follow `git-workflow` for the user's choice before reusing it for a new task.
