@@ -4802,7 +4802,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     the end of the window; a referral, a directive that cannot be followed or expired, and
     a finished people read re-plan at once (`models.strategy.review.REPLAN_AT_ONCE`) and
     are claimed first with a reply (`CLAIMED_FIRST`; `StrategyReviewRepository.claim_due`:
-    those, then first plans, then the rest, each oldest due first). A callback is due on
+    those, then first plans, then the rest, each oldest due first; only units of an active
+    scope of a customer the planner works for, `review.runs_outreach`: its account is on
+    (`sales.customer.metadata.is_active` not `false`) and a seat of its own, or a SimpL
+    identity lent to it now, is on; anything else plans nothing until it is on again). A callback is due on
     its date, an opening at the end of the window.
   - `stop_when: refusal` fires only on a `refusal` or `opt_out` decline, from anyone at the
     company; a softer decline stops nobody else's branch.
