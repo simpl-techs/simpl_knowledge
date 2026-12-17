@@ -9,8 +9,8 @@
  * simpl-checks reads Claude Code's hook JSON and answers in it, so this script turns the
  * tool's JSON into Claude Code's, and the answer back into the tool's. Every payload it
  * sends carries `_harness` (cursor, codex), and the fields simpl-checks reads past Claude
- * Code's start with `_`: `_file_paths` (0.1.62), `_session_started_at` (0.1.63); `_harness`
- * shapes the hint after a push (0.1.64). An older simpl-checks ignores them. Best effort, as in
+ * Code's start with `_`: `_file_paths`, `_session_started_at`; `_harness` shapes the hint
+ * after a push. simpl-checks reads them from 0.1.60 on; an older one ignores them. Best effort, as in
  * Claude Code: without simpl-checks, on its error or past its time, it prints nothing and
  * exits 0, so the agent goes on; CI runs every check again.
  *

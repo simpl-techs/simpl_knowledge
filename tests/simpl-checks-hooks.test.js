@@ -119,7 +119,7 @@ describe('simpl-checks from Codex', () => {
     assert.deepEqual(patchFiles(patch), ['new.py', 'moved.py', '/abs/kept.py']);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].tool_name, 'Edit');
-    // `file_path` is what a simpl-checks older than 0.1.62 reads: the first file alone.
+    // `file_path` is what a simpl-checks older than 0.1.60 reads: the first file alone.
     assert.deepEqual(sent[0].tool_input, { file_path: '/work/example-repo/new.py', _file_paths: ['/work/example-repo/new.py', '/work/example-repo/moved.py', '/abs/kept.py'] });
     assert.equal(sent[0].session_id, 'session-0000');
     assert.equal(sent[0]._harness, 'codex');
