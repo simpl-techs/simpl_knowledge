@@ -9995,6 +9995,229 @@ positions=…, source=…, today=None)` writes those positions; it never commits
 - **Result:** `PositionsWritten` (`outcome`, `companies`, `skipped`, `experience_added`,
   `experience_ids` (the rows of the positions with an id, written or already there; bigint
   ids), `current_employer_id`, `lead_company_filled`, `connections_filled`).
+### Who may run a request, and what is kept
+
+- **Served seats only.** `admit_request` refuses a seat that is inactive
+  (`sales."user".is_active` false) or has its automation off (`extension_access` false)
+  before any request exists: `LinkedInOperationError(code="seat_not_served")`, not
+  retryable. `get_extension_availability` answers it as `reason="seat_not_served"`.
+- **Minimum extension version.** An operation config may set
+  `minimum_extension_version` (`"4.0.316"`). Admission picks the newest connected browser
+  at that version or later; when the seat has only older ones it raises
+  `code="extension_outdated"` (retryable: the seller updates Chrome).
+- **Bytes.** A request template may name `body_source` (the extension reads the body
+  from a SimpL URL) and `response_sink` (it posts the answer's bytes to one). Admission
+  then adds `request_id` and a random `byte_token` to the request's inputs; the SimpL
+  byte endpoints accept the token only while that request is in flight.
+- **Outcome from the row.** `ProxyRequestState.reached_browser` says whether the request
+  was handed to a browser (`dispatched_at` set). A request that timed out without
+  reaching one was never sent; one that reached it may have been. `wait_for_request`
+  keeps reading while the database still has the request in flight, so the database
+  clock alone ends a request.
+- **Redaction.** When a request ends, its `byte_token` and the inputs its operation lists
+  in `redact_inputs` (a message's text) are dropped from `inputs`, and with them the
+  rendered `body` of its descriptor snapshot.
+- **Results from another gateway instance.** `complete_owned(..., device_id=...)`
+  accepts a result from the device the request was given to even when it arrives on
+  another instance than the claim's (a browser that reconnected elsewhere).
+- **Retention.** `CALL extension_proxy.prune_ended_requests(p_days => 14)` first ends,
+  as `timeout_request` would (`timed_out`, inputs redacted), the requests still active an
+  hour past their deadline (their waiter died), then deletes the requests that ended
+  and were created more than 14 days ago with their events, in committed batches
+  (pg_cron `extension_proxy_request_retention`, 04:10 UTC). Migration `20261214120000`,
+  applied on its own go, apart from the server-side LinkedIn sync: it deletes rows. It
+  reads the `created_at` index of `20261211170001` (built CONCURRENTLY), which the
+  LinkedIn proxy alerts read too.
+- **Who runs a seat's work.** `extension_proxy.seat_executor` (one row per seat and
+  capability `inbox`, `sends`, `connections`, `profile_search`; executor `extension` or
+  `server`; no row means `extension`), read and written by
+  `ExtensionProxySeatExecutorRepository` (`executor`, `set_executor`,
+  `served_server_seats(capability, presence_stale_seconds)`: the seats moved to the
+  server that are served now and have a live socket). SQL callers use
+  `extension_proxy.seat_capability_executor(user_id, capability)`. `profile_search` may
+  run on the server from migration `20261211180250` (it drops
+  `seat_executor_profile_search_on_the_extension`); apply it after the core release that
+  runs the searches.
+
+### LinkedIn inbox read from the server (`services.linkedin_messaging`)
+
+The extension's inbox walk (`_syncMissedMessages`) run by core through the seat's own
+browser, for the seats whose `inbox` capability runs on the server. Every messaging
+operation ships switched off (migration `20261211180000`); nothing runs until a revision
+is enabled and a seat is moved.
+
+- **Entry point.** `run_inbox_walk(db, settle=None)`: every served seat, oldest walk
+  first, 10 at a time, 3 minutes in all (a run fits its 5-minute schedule slot with the
+  job's minute of start-up). simpl_flow's `gcp_linkedin_inbox` calls it and nothing else. `post_linkedin_proxy_alerts(db)` posts the two proxy alerts (an operation
+  above 5% LinkedIn 4xx in the last hour with at least 20 answers; more than 5 sends
+  ending `UNCONFIRMED` in the last hour) to the Discord error channel, one fingerprint per
+  rule (per operation for the first), so a changing count updates one alert.
+- **Where a walk starts.** From the later of the seat's own watermark and the extension's
+  `lastMessageSyncTime` (else 90 days back): the state row may have been created by a
+  send long before the inbox moved, and a seat the extension walked again since is past
+  the server's watermark. A finished walk copies its watermark to `lastMessageSyncTime`.
+- **One thread.** `LinkedInThreadSync.sync_thread(seat, conversation, read_from_ms,
+  known_until_ms, media_from_ms=0, with_states=False)`: reads the thread (the events
+  read, or messaging GraphQL once LinkedIn answers the account's events read with a bare
+  403; the events read keeps the newest 25 pages of a longer thread), completes voices
+  and images through the byte operations, saves what SimpL lacks, calls the `settle`
+  hook, and with `with_states` returns `ThreadState` before and after (count, newest
+  message id, who wrote it). Running it twice saves nothing twice. Voices sent after
+  `media_from_ms` are transcribed, the newest 5 (`MAX_VOICES_PER_CONVERSATION`); an older
+  voice is left out, as the extension leaves it. A voice, image or sender-slug read whose
+  operation is off or needs a newer browser (`OPERATION_OFF`) leaves that part out and
+  the walk goes on. A sender's slug is looked up at most 5 times a walk, each in the
+  seat's `profile_positions` pacing slot.
+- **The writer.** `LinkedInThreadStore.save_thread(...)` saves through the same Postgres
+  functions as simpl_sales' `conversation_update` and `new_linkedin_message` routes
+  (`create_or_get_conversation_with_thread`, `upsert_linkedin_participant`,
+  `insert_linkedin_message`), in one transaction per thread: the same rows and metadata
+  keys as a save from the extension. `conversation.updated_at` only moves forward.
+- **Where a seat stands.** `sales_outreach.linkedin_inbox_state` (simpl_api migration):
+  watermark, `thread_read` (`events` or `graphql`), the conversations held below the
+  watermark after a failed read of any kind (three walks, then moved past with an alert;
+  the inbox is listed from the watermark, which stays below every held one), and the
+  seller's own ids read from `/me` once a day. A seat's first walk starts from the
+  extension's `lastMessageSyncTime`. Of `sales."user".linkedin_message_sync_state` the
+  server writes `lastSyncAt` on every walk and, after a walk that ran to its end,
+  `lastMessageSyncTime` = its watermark (never back), so a browser that walks anyway (an
+  older one, or one whose poll could not read who runs the seat) starts from there.
+- **A seat that cannot be served** (browser closed or outdated, operation off, another
+  LinkedIn account) stops its walk with nothing moved.
+- **Parsers and inputs.** `services.linkedin_proxy.messaging`: the operations' inputs and
+  the readers of LinkedIn's answers, with the message ids the extension saves
+  (`urn:li:fs_event:(<thread>,<message>)`, from either read).
+- **Several threads in one conversation.** A conversation is filed per company and can
+  hold threads with other people; the Postgres functions attach messages to its first
+  thread. What SimpL holds of one LinkedIn thread is read by the message id, which names
+  the thread, never by `message.thread_id`.
+
+### LinkedIn sends from the server (`services.linkedin_messaging.sends`)
+
+Messages and invitations run by core through the seat's own browser, for the seats whose
+`sends` capability runs on the server (`extension_proxy.seat_executor`). Every send
+operation ships switched off (migration `20261211180100`); nothing posts until a revision
+is enabled and a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
+and the unconfirmed rules (20261211160100) applied first.
+
+- **Entry point.** `run_sends_tick(db)`: every served seat, 10 at a time, 50 seconds in
+  all; per seat it settles what reads saved, then runs at most one due task (the queue's
+  rules: `sales_outreach.pending_linkedin_task(user, 'server')`). simpl_flow's
+  `gcp_linkedin_sends` calls it once a minute.
+- **A message is posted once** (read, write, read). The profile card says whether the
+  lead is a connection; the thread is read and saved (on GraphQL, a full page of a thread
+  SimpL holds nothing of is taken as it is: the guard needs only the newest messages);
+  `linkedin_pre_send_guard` judges it as for the extension; the row is marked posted (`payload.send.posted_at`, attempt)
+  before the post; `messaging_create_message` goes out once (never redispatched); the
+  thread is read again. The outcome:
+  - the post never reached a browser (its ledger row has no `dispatched_at`): the mark is
+    cleared, the task goes back to PENDING;
+  - the read finds it (the id LinkedIn answered, kept as `answered_message_id` for later
+    reads too, else the seller's first message since the post with the same text, alone
+    or followed by only its files' item lines such as `[File: deck.pdf]`): COMPLETED, with the usage, one `linkedin.message.sent`
+    event, `sent_version_index` and the agent's stage suggestion, as the extension's
+    `linkedin_auto_messages` route writes them;
+  - LinkedIn refused it (4xx) and the read does not find it, or the read fails too (a
+    throttled seat refuses both): FAILED with LinkedIn's status. A 5xx says nothing about
+    whether LinkedIn kept it: it stays open like the next case;
+  - not found otherwise: stays RUNNING. Each tick reads its thread again and the inbox
+    walk settles it when it saves the message (`SendSettlement.settle_thread`, the walk's
+    `settle` hook); after 30 minutes simpl_api's reaper ends it UNCONFIRMED, and a read in
+    the next 7 days still completes it. A posted row is never handed out again. An
+    automatic reply that ends UNCONFIRMED is not returned to review: Reply Confidence's
+    trigger leaves its record alone, as for COMPLETED (migration 20261211180150).
+  A seat posts nothing to a lead with a send still open, and an error raised after the
+  mark leaves the row RUNNING for the reads (alert `linkedin_send_failed_after_post_mark`).
+  Files are uploaded first (bytes through SimpL's byte endpoint; LinkedIn's 201 with no
+  body is the success), the first goes with the text, the others alone. A lead with no
+  member id opens its card by its URL's slug, decoded.
+- **A task that keeps failing before anything left ends FAILED.** The queue hands the same
+  task out first on every tick, so each failure before a post (unreadable card, a post
+  that never reached a browser, an error before the mark, a file the seat cannot upload
+  because the upload operations are off or its browser is older than they need) is
+  counted on the row (`payload.server_send_failures`) and the third ends it FAILED with
+  its reason. The dispatch authority's "skip" is its own "later" and is not counted.
+- **Event time.** The `linkedin.message.sent` event is dated at the post
+  (`payload.send.posted_at`), not when a read confirms it, as simpl_api dates the usage
+  and `executed_at`.
+- **Invitations** are not marked: the card first (connected or invited: completed with no
+  post, a connection is filed with `process_new_connection`), then
+  `linkedin_send_invitation`; LinkedIn's answer decides, a post that never reached a
+  browser waits, LinkedIn's weekly limit caps today's connect usage.
+- **Parsers and inputs.** `services.linkedin_proxy.sends`: the request bodies (sent as
+  JSON text in `body_json`, redacted from the request row once it ends) and the readers.
+- **A referral's colleague search** (`services.linkedin_messaging.profile_searches`).
+  The tick also runs the seat's `linkedin_profile_search` tasks when its `profile_search`
+  capability is on the server (`run_sends_tick` serves seats with either capability on
+  the server). It runs the proxy's `people_search`: the same people search page the
+  extension asks for, with the `search_name` keyword and the `currentCompany` filter. It
+  then writes what simpl_sales' `/linkedin_profile_search/complete` writes for the
+  extension's unified shape, in one transaction:
+  - the row COMPLETED when someone was found, FAILED otherwise, with an empty search
+    failing with the route's "returned no results" error;
+  - the result in the payload (`candidates`, `candidates_count`, `search_successful`,
+    `extra_info.source = "server"`);
+  - one `linkedin.profile_search.completed` event;
+  - one `linkedin_profile_search_completed` trigger on the referring ULC, with at most ten
+    candidates and the dispatch's `original_context`. `search_failure` is set only when
+    the search could not run.
+
+  A throttled or failing search goes back to the queue and fails on its third try; a
+  dropped browser channel puts it back uncounted. simpl-outreach's timeout check is
+  unchanged.
+
+
+### LinkedIn connections from the server (`services.linkedin_messaging.connection_sync`)
+
+A seat's new connections and its count of sent invitations, read through its own browser
+for the seats whose `connections` capability runs on the server. Both reads ship switched
+off (migration `20261211180200`).
+
+- **Entry point.** `run_connection_sync(db)`: every served seat, 10 at a time, 4 minutes
+  in all. simpl_flow's `gcp_linkedin_connections` calls it every 10 minutes, the
+  extension's own cadence.
+- **Per seat.** The invitations summary, then the connections newest first, 50 a page, down
+  to the seat's watermark (`sales."user".outreach_prefs.connection_tracking
+  .lastConnectionCheckTime`, the extension's own, so either side carries on from the other;
+  10 minutes below it, since filing again is harmless) or the extension's last page. They
+  are filed with `sales.batch_process_new_connections`, and on every other lead SimpL holds
+  for that profile (every URL spelling `lead_linkedin_url_variants` looks up) with the same
+  `sales.connection` insert, so each gets its acceptance (the row's trigger wakes
+  simpl-outreach). Then they are read back, and the seat's connections on those leads in
+  Monitoring, Not connected or Pending move to the Connected stage of their own workflow
+  (`WorkflowRepository.resolve_workflow_status_by_mapping_id`, as simpl-outreach's Pending
+  to Connected advance; a workflow with none moves nothing, with a warning), each dated
+  when LinkedIn says the connection was made, by `linkedin_connection_sync`. The
+  watermark moves to when the read began only when the read finished and everything filed
+  reads back; a connection that fails to file holds it just below itself until it is a day
+  old, then is moved past with an alert. The count is best effort and written only when it
+  was read.
+- **Differs from simpl_sales' `new_connections` route** on purpose: Opted out never moves
+  (the route moves every stage numbered below Connected, and Opted out is -1); the Connected
+  stage is the category's default in the connection's own workflow, not the stage named
+  "Connected" in the seller's; a lead saved as `https://linkedin.com/in/<slug>` is filed and
+  moves too (the route files and moves only the `www` lead); the count is the one read, not the 0 the extension sends with the connections.
+- **Parsers and inputs.** `services.linkedin_proxy.connections`.
+
+## The gateway's browsers and seats
+
+`repositories.extension_proxy` holds what the extension's gateway (`simpl_proxy`, in
+simpl-google-extension) checks and records for each browser.
+
+- **A device token does not outlive its seat.** `ExtensionProxyDeviceRepository.
+  get_active_device` and `validate_identity` raise `SeatInactiveError` (its `user_id`) for a
+  token bound to a seat whose `sales."user".is_active` is false, what
+  `sales.user_seat_active` reads. Presence goes through `validate_identity`, so a heartbeat
+  on an open socket raises it too.
+- **Which LinkedIn account each browser is on.** `ExtensionPrincipalRepository` writes
+  `sales."user".extension_principal` with the rules of `sales_domain.extension_principal`,
+  the same object simpl_sales' task poll writes (simpl_api's
+  `extension_proxy.presence_problem_stamp` reads ten of its keys): `record_accepted_browser`
+  (the seller's own LinkedIn, or a linked account's, which stamps the seller as a browser
+  working for someone else), `record_foreign_browser` (refused as
+  `browser_account_mismatch`), `record_linkedin_logged_out`. An unchanged observation is
+  written at most every five minutes; the row is locked only when one changes it.
+  `record_socket_refusal` writes `extension_socket_state` in the extension's own words.
 
 ## ICP target coverage
 
