@@ -54,7 +54,7 @@ def test_batch_events_flushes_at_limit():
 - End-to-end paths are the default integration shape: drive the system through its real seams (HTTP handler → service → repository → DB) and assert observable state.
 - Assert on state, not on call counts: prefer "row X is now in state Y" over "method Z was called twice". Call-count assertions break under harmless refactors.
 - Test commands and queries separately. Query tests assert returned shape and filtering; command tests assert state transitions, idempotency under retry and concurrent-claim safety. The command/query model is in `architecture-discipline`, the retry and claim semantics in `state-and-persistence`.
-- Tests import from canonical paths. When code moves, update the tests' imports; never add a shim to keep them green.
+- Tests import as code does (`architecture-discipline` → *Imports across components*): a test may import its own component's modules, and reaches other components through their public names. When code moves, update the tests' imports; never add a shim to keep them green.
 - Delete tests pointing at removed modules: a failing import is signal, not noise.
 - Integration tests live next to the canonical code: tests follow the code home.
 
