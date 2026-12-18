@@ -4881,11 +4881,24 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   company: `Company import (already_mine) by support`), or every person there is at Not
   In Target. Monitoring on people alone is no pause. `PoolEntryService.admit` answers
   `AdmitStatus.SET_ASIDE`, the refill's reads skip the company, and
-  `connection_handover.hand_over_connection` answers `ConnectionHandoverStatus.SET_ASIDE`,
-  on a reply too: the caller ends the walk whatever woke it, without touching the person.
-  It must not handle it as `closed` or `not_opened` (simpl-outreach's `company_not_opened`
-  ends only the walk's scheduled checks and walks anything else as now), nor walk an
-  unknown status as now. A unit already open stays open.
+  `connection_handover.hand_over_connection` admits nothing there, whatever woke the walk,
+  and says whether the walk goes on (decided 2026-12-18): SimpL starts nothing at such a
+  company. A wake made only of SimpL's own moves toward the person
+  (`UNPROMPTED_TRIGGER_TYPES`: a new connection's `lead_claimed`, an accepted invitation, a
+  referral and its profile search, a contact who moved in, an address lookup landing, the
+  walk's follow-up, invitation-wait and no-channel checks) answers `ConnectionHandoverStatus.SET_ASIDE`: the caller ends the
+  walk whatever woke it, without touching the person, and arms no wake-up. If the person
+  engaged on the connection before (`ENGAGED_EVENT_TYPES`: a reply of theirs, as
+  `thread_counts` counts one, their inbound lead from a form, sign-up, booking tool or
+  chat, or a call booked with them, in `outreach_events`; never for a contact who moved in,
+  `MOVED_IN_TRIGGER_TYPES`, whose past is at their former company), or the wake is anything else (the person wrote, the seller or the
+  customer acted, an inbound signal, a meeting seen, the walk's own work after a call or a
+  send, or a follow-up check the seller or a meeting set: `is_prompted_check`, which reads
+  the trigger's `trigger_source` (`PROMPTED_CHECK_SOURCES`), a card's `review_action_id` or
+  the post-meeting tag, so the caller passes the triggers' `trigger_data`), it answers
+  `SET_ASIDE_ANSWER`: the caller walks as now, so a
+  conversation the person opened gets its answer, its follow-ups and the callback they
+  asked for. A unit already open stays open.
 - **First-plan budget and refill** (`services.strategy.capacity`, `pool_entry.refill`):
   - *Seats*: the customer's identities the planner may use (`CompanyReads.identities_of`,
     then `senders`), active, not on vacation (`sales.user_on_vacation`) and not held
@@ -5685,7 +5698,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     of the customer to a held person is the plan's, whichever identity a plan works them
     through; a reply on a colleague's connection is handed over and planned (`accepted`).
   - *A connection no plan holds* (`connection_handover.hand_over_connection(session,
-    ulc_id=, trigger_types=, now=)`, 0.8.698, in the walk's transaction): for a live
+    ulc_id=, trigger_types=, now=, trigger_data=())`, 0.8.698, in the walk's
+    transaction): for a live
     customer it answers `held` when an open unit holds the person already. Otherwise, only
     when the wake is activity (`opens_a_unit`, on each trigger type's row of
     `sales.strategy_trigger_route`: `facts`, or `intake` of any envelope kind but
@@ -10132,7 +10146,9 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
 Messages and invitations run by core through the seat's own browser, for the seats whose
 `sends` capability runs on the server (`extension_proxy.seat_executor`). Every send
 operation ships switched off (migration `20261211180100`); `20261218160000` enables them
-(revision 2 of each). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
+(revision 2 of each), and `20261218180000` makes `profile_top_card`, `linkedin_upload_status`
+and `linkedin_send_invitation` ask `accept: application/json` as the extension does (revision
+3). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
 and the unconfirmed rules (20261211160100) applied first.
 
 - **Entry point.** `run_sends_tick(db)`: every served seat, 10 at a time, 50 seconds in
@@ -10181,6 +10197,11 @@ and the unconfirmed rules (20261211160100) applied first.
   browser waits, LinkedIn's weekly limit caps today's connect usage.
 - **Parsers and inputs.** `services.linkedin_proxy.sends`: the request bodies (sent as
   JSON text in `body_json`, redacted from the request row once it ends) and the readers.
+  Each request is the extension's own (`MessageManager`, `ConnectionManager`): the bodies are
+  written as `JSON.stringify` writes them, `trackingId` is 16 bytes. An upload registration
+  whose `singleUploadHeaders` name a header other than `content-type` and
+  `media-type-family`, or whose `pollingUrl` is outside `/voyager/api/`, fails the file
+  instead of sending something the extension would not.
 - **A referral's colleague search** (`services.linkedin_messaging.profile_searches`).
   The tick also runs the seat's `linkedin_profile_search` tasks when its `profile_search`
   capability is on the server (`run_sends_tick` serves seats with either capability on
