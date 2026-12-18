@@ -4126,7 +4126,8 @@ from simpl_core.services.dedup.resolution.location_rules import (
 parent = checked_parent_code("MO", "IT")             # "IT-MO"; None for OT, VS, OG
 result = apply_rules(LocationMention("Carpi", "ITA", LocationLevel.TOWN, parent))
 url = query_url(result.query) if result.query else None   # result.country when answered
-link = link_from_answer(answer, result.query.level, result.fallback)  # result or ISO code
+link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
+# link.result or link.code, and link.verdict: is, or several for same-name towns
 answer_fits_parent(answer[0]["address"], parent)     # False under another province
 town_search_url(answer[0]["address"])                # a street's or shop's town, searched
 ```
@@ -4162,6 +4163,14 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   labels), not their rank, so New York (rank 10) and Berlin (8) stay towns and Bath
   County goes (`town_results`). `link_from_answer` gives the first town of a town search,
   the first result of another search when it is a town or an area, else the fallback.
+  Wherever a town is picked (`link_from_answer`, `link_from_region_answer`,
+  `link_from_town_search`), another town bearing the searched name under a different
+  subdivision makes the link `several`, at the deepest ISO level the namesakes share
+  ("Springfield" in the US: the US), unless the first leads by `DOMINANCE` (0.10) on
+  Nominatim's `importance` (San Diego, California stays). Namesakes in two countries give
+  a `several` link with no code. A region name counts only namesakes inside the region,
+  and the second search after a street only towns no ISO code of the street contradicts
+  (none: the street's deepest level).
   A street or shop result gets `town_search_url` (its town, under its province); with no
   town in its address, `most_specific_code`; `link_from_town_search` links to that level
   when the second search finds no town either. `answer_fits_parent`: a result whose ISO
@@ -4198,7 +4207,13 @@ chunk = await copy_chunk(session, after=cursor, size=1000)  # CopiedChunk; calle
 - `copy_chunk` copies the next rows of `geolocation.locations` by id, same ids, with the
   context a writer would pass (`mention_context`: the companies' most common city and
   country at level town, else the old string at level any); a row already copied is
-  left alone. simpl_flow's `geo_mention_copy_flow` runs it at night. Its mentions carry
+  left alone. A town's `parent_code` (`town_parent`) is the most common province of its
+  companies' Google Maps listings in that town (`sales.place`, checked against ISO), else
+  the subdivision the rules read after the town in the old string, only when what is
+  left holds the town as a whole comma-separated part ("Springfield, Illinois" ->
+  US-IL; "Via Roma 5, Carpi (MO)" gives Roma nothing; "…, Washington" is no US-WA). An
+  old string that cleans to nothing ("N/A") gives none. Listings are read by the chunk's
+  location ids, so a row held by 100,000 companies sends no parameter per company. simpl_flow's `geo_mention_copy_flow` runs it at night. Its mentions carry
   `source` `COPY_SOURCE` ("copy"), and the night copy resumes only from those: another
   writer of copied rows (the location lane) uses its own source.
 
