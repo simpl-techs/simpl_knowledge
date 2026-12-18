@@ -76,7 +76,7 @@ connection per scope to Supavisor and ignore every dial below.
 | `pool_max_size` | 20 | both — the ceiling, and what SQLAlchemy retains unless `sqlalchemy_pool_size` is set |
 | `sqlalchemy_pool_size` | unset | SQLAlchemy only — its own ceiling; unset means `pool_max_size` |
 | `pool_timeout` | 30.0 | both — seconds a checkout waits for a free connection |
-| `pool_max_inactive_time` | 300.0 | both — seconds a connection may go unused before it closes; `0` never closes one |
+| `pool_max_inactive_time` | 60.0 | both — seconds a connection may go unused before it closes; `0` never closes one |
 | `pool_hold_warning_time` | 60.0 | both, every mode — seconds a connection may stay lent before a WARNING names its holder; unset turns it off |
 | `connection_label` | unset | both, every mode — this manager's name in `application_name` (below) |
 
@@ -93,6 +93,12 @@ the engine kept every connection it had opened until the process exited, which
 on 2026-12-15 left about 300 of the database's 377 slots open with no query
 running (ENG-1528). The engine keeps no floor: a process idle for longer than
 `pool_max_inactive_time` pays one connect on its next query.
+
+Since 0.2.11 that is 60 s (it was 300 s). A connection unused for a minute is
+one its process no longer needs, and every one kept costs the database a
+backend with its own memory and its own page table for `shared_buffers`. A
+process that sets `pool_max_inactive_time` or `POOL_MAX_INACTIVE_TIME` itself
+keeps its own value.
 
 A process that uses one surface far more than the other can still set
 `sqlalchemy_pool_size` below `pool_max_size` to cap the engine's burst.
