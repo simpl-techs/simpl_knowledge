@@ -10114,8 +10114,8 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
 
 Messages and invitations run by core through the seat's own browser, for the seats whose
 `sends` capability runs on the server (`extension_proxy.seat_executor`). Every send
-operation ships switched off (migration `20261211180100`); nothing posts until a revision
-is enabled and a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
+operation ships switched off (migration `20261211180100`); `20261218160000` enables them
+(revision 2 of each). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
 and the unconfirmed rules (20261211160100) applied first.
 
 - **Entry point.** `run_sends_tick(db)`: every served seat, 10 at a time, 50 seconds in
@@ -10189,7 +10189,7 @@ and the unconfirmed rules (20261211160100) applied first.
 
 A seat's new connections and its count of sent invitations, read through its own browser
 for the seats whose `connections` capability runs on the server. Both reads ship switched
-off (migration `20261211180200`).
+off (migration `20261211180200`); `20261218160000` enables them (revision 2 of each).
 
 - **Entry point.** `run_connection_sync(db)`: every served seat, 10 at a time, 4 minutes
   in all. simpl_flow's `gcp_linkedin_connections` calls it every 10 minutes, the
