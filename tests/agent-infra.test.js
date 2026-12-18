@@ -58,8 +58,9 @@ describe('team bootstrap', () => {
     assert.equal(hooks.hooks.stop[0].loop_limit, 5);
     assert.equal(hooks.hooks.postToolUse[0].matcher, 'Shell');
     const codex = JSON.parse(fs.readFileSync(path.join(f.home, '.codex/hooks.json'))).hooks;
-    assert.deepEqual(['PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].map(g => [g.matcher, g.hooks[0].command.split(' ').slice(-1)[0]])), [[['^apply_patch$', 'post-edit'], ['^Bash$', 'post-bash']], [['^Bash$', 'pre-push']], [[undefined, 'stop']]]);
+    assert.deepEqual(['SessionStart', 'PostToolUse', 'PreToolUse', 'Stop'].map(e => codex[e].map(g => [g.matcher, g.hooks[0].command.split(' ').slice(-1)[0]])), [[['^(startup|resume|clear)$', '--codex-session-hook']], [['^apply_patch$', 'post-edit'], ['^Bash$', 'post-bash']], [['^Bash$', 'pre-push']], [[undefined, 'stop']]]);
     assert.match(codex.PreToolUse[0].hooks[0].command, /^node ".*home with spaces.*\/scripts\/shared-hooks\/simpl-checks\.js" codex pre-push$/);
+    assert.match(codex.SessionStart[0].hooks[0].command, /^node ".*home with spaces\/\.simpl_knowledge\/cache\/scripts\/shared-hooks\/session-refresh\.js" --codex-session-hook$/);
   });
   it('installs Codex alone without requiring Cursor or Claude', () => {
     const f = fixture(['codex']);
@@ -182,7 +183,7 @@ describe('Codex sync and doctor', () => {
     const hooks = JSON.parse(after);
     assert.equal(hooks.description, 'Personal hooks.');
     assert.deepEqual(hooks.hooks.PreToolUse, [own, { matcher: '^(Bash|shell)$', hooks: [guard, ours.hooks[0]] }]);
-    assert.deepEqual(Object.keys(hooks.hooks).sort(), ['PostToolUse', 'PreToolUse', 'Stop']);
+    assert.deepEqual(Object.keys(hooks.hooks).sort(), ['PostToolUse', 'PreToolUse', 'SessionStart', 'Stop']);
     succeeds(second);
     assert.match(second.stdout, /hooks\.json unchanged/);
     assert.notEqual(broken.status, 0);
@@ -319,6 +320,26 @@ describe('session refresh', () => {
     const failed = run(f, process.execPath, [hook], { cwd: f.temp, input: '{"_harness":"cursor"}' });
     assert.match(JSON.parse(failed.stdout).additional_context, /WARNING/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(f.home, '.simpl_knowledge/state.json'))).last_refresh_ok, false);
+  });
+  it('brings a Mac where only Codex runs to the newer rules when a Codex session starts', () => {
+    const f = fixture(['codex']);
+    succeeds(bootstrap(f));
+    const expected = execFileSync('git', ['-C', f.cache, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const previous = execFileSync('git', ['-C', f.cache, 'rev-parse', 'HEAD~1'], { encoding: 'utf8' }).trim();
+    succeeds(run(f, 'git', ['-C', f.cache, 'reset', '--hard', previous]));
+    fs.unlinkSync(path.join(f.home, '.agents/skills/git-workflow'));
+    const payload = JSON.stringify({ session_id: 's', cwd: f.temp, hook_event_name: 'SessionStart', source: 'startup', model: 'gpt' });
+
+    const result = run(f, process.execPath, [path.join(root, 'scripts/shared-hooks/session-refresh.js'), '--codex-session-hook'], { cwd: f.temp, input: payload });
+
+    succeeds(result);
+    const answer = JSON.parse(result.stdout);
+    assert.deepEqual(Object.keys(answer), ['hookSpecificOutput']);
+    assert.equal(answer.hookSpecificOutput.hookEventName, 'SessionStart');
+    assert.match(answer.hookSpecificOutput.additionalContext, new RegExp(expected.slice(0, 12)));
+    assert.equal(execFileSync('git', ['-C', f.cache, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), expected);
+    assert.ok(fs.lstatSync(path.join(f.home, '.agents/skills/git-workflow')).isSymbolicLink());
+    assert.equal(fs.existsSync(path.join(f.home, '.cursor')), false);
   });
 });
 

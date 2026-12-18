@@ -109,6 +109,7 @@ if (codex) section('Codex skills + AGENTS.md', () => {
   const hooks = json(path.join(home, '.codex/hooks.json')).hooks || {};
   const checks = [['PostToolUse', 'post-edit'], ['PreToolUse', 'pre-push'], ['PostToolUse', 'post-bash'], ['Stop', 'stop']];
   check(checks.every(([event, name]) => (hooks[event] || []).some(g => (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith(`codex ${name}`)))), 'simpl-checks hooks in ~/.codex/hooks.json (Codex runs them once trusted in /hooks)');
+  check((hooks.SessionStart || []).some(g => (g.hooks || []).some(h => /session-refresh\.js/.test(h.command) && h.command.endsWith('--codex-session-hook'))), 'rules refresh at session start in ~/.codex/hooks.json (Codex runs it once trusted in /hooks)');
 });
 section('Simpl-Rules commit trailer', () => {
   // git config --get exits 1 for a key that is not set.
