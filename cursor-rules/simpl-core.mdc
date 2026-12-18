@@ -10061,8 +10061,9 @@ positions=…, source=…, today=None)` writes those positions; it never commits
 
 The extension's inbox walk (`_syncMissedMessages`) run by core through the seat's own
 browser, for the seats whose `inbox` capability runs on the server. Every messaging
-operation ships switched off (migration `20261211180000`); nothing runs until a revision
-is enabled and a seat is moved.
+operation ships switched off (migration `20261211180000`); `20261218120000` enables the
+seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
+`gcp_linkedin_inbox` runs.
 
 - **Entry point.** `run_inbox_walk(db, settle=None)`: every served seat, oldest walk
   first, 10 at a time, 3 minutes in all (a run fits its 5-minute schedule slot with the
