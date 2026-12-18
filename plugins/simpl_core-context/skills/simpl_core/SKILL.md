@@ -5157,7 +5157,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   its seller, and the walk sends its queued moves when the extension is back. A LinkedIn
   message goes only to a connection of the identity that writes it: a person in its own
   network (`sales.connection`) or who accepted its invitation (`person.connected_on_linkedin`
-  is whether any identity of the customer is, the `message` row's condition). The check
+  is whether any identity of the customer is, the `message` row's condition), unless they
+  removed it since: LinkedIn refused a message to them as a non-connection after every sign
+  of the connection (`UnitFacts.linkedin_removed`, `PersonView.linkedin_removed`). No
+  identity invites a person who removed one (`StepBlock.CONNECTION_REMOVED`). The check
   refuses a branch from an identity the person is not connected with that can reach a
   message other than through the acceptance of its own invitation, or any LinkedIn step
   once a colleague is connected with them (`message_not_connected`), and the legal set
