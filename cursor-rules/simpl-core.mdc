@@ -4875,6 +4875,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **Entry**: a company offered to a seller of a customer with an active
   `sales.pool_scope` enters `sales.pool_company` and gets a review
   (`services.strategy.pool_entry`). `emits_directives = false` is shadow.
+- **A company the customer set aside never enters** (`services.strategy.set_aside`,
+  ENG-1598), by any way in: one of the customer's connections there is at Customer or Non
+  sales, a company import's row there (`user_lead_connection.origin` `Dummy Imported` or
+  `Admin Dummy Imported`) is at Monitoring or Not In Target (also how staff pause a
+  company: `Company import (already_mine) by support`), or every person there is at Not
+  In Target. Monitoring on people alone is no pause. `PoolEntryService.admit` answers
+  `AdmitStatus.SET_ASIDE`, the refill's reads skip the company, and
+  `connection_handover.hand_over_connection` answers `ConnectionHandoverStatus.SET_ASIDE`,
+  on a reply too: the caller ends the walk whatever woke it, without touching the person.
+  It must not handle it as `closed` or `not_opened` (simpl-outreach's `company_not_opened`
+  ends only the walk's scheduled checks and walks anything else as now), nor walk an
+  unknown status as now. A unit already open stays open.
 - **First-plan budget and refill** (`services.strategy.capacity`, `pool_entry.refill`):
   - *Seats*: the customer's identities the planner may use (`CompanyReads.identities_of`,
     then `senders`), active, not on vacation (`sales.user_on_vacation`) and not held
