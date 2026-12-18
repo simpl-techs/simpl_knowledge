@@ -10133,7 +10133,9 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
 Messages and invitations run by core through the seat's own browser, for the seats whose
 `sends` capability runs on the server (`extension_proxy.seat_executor`). Every send
 operation ships switched off (migration `20261211180100`); `20261218160000` enables them
-(revision 2 of each). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
+(revision 2 of each), and `20261218180000` makes `profile_top_card`, `linkedin_upload_status`
+and `linkedin_send_invitation` ask `accept: application/json` as the extension does (revision
+3). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
 and the unconfirmed rules (20261211160100) applied first.
 
 - **Entry point.** `run_sends_tick(db)`: every served seat, 10 at a time, 50 seconds in
@@ -10182,6 +10184,11 @@ and the unconfirmed rules (20261211160100) applied first.
   browser waits, LinkedIn's weekly limit caps today's connect usage.
 - **Parsers and inputs.** `services.linkedin_proxy.sends`: the request bodies (sent as
   JSON text in `body_json`, redacted from the request row once it ends) and the readers.
+  Each request is the extension's own (`MessageManager`, `ConnectionManager`): the bodies are
+  written as `JSON.stringify` writes them, `trackingId` is 16 bytes. An upload registration
+  whose `singleUploadHeaders` name a header other than `content-type` and
+  `media-type-family`, or whose `pollingUrl` is outside `/voyager/api/`, fails the file
+  instead of sending something the extension would not.
 - **A referral's colleague search** (`services.linkedin_messaging.profile_searches`).
   The tick also runs the seat's `linkedin_profile_search` tasks when its `profile_search`
   capability is on the server (`run_sends_tick` serves seats with either capability on
