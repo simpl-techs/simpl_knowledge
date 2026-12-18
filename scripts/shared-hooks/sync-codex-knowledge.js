@@ -4,7 +4,8 @@
  *
  *   1. symlink plugins/**\/skills/<name> into the Codex global skill dirs
  *   2. upsert a managed block in ~/.codex/AGENTS.md listing the always-on skills
- *   3. upsert the simpl-checks hooks in ~/.codex/hooks.json (shared-hooks/simpl-checks.js)
+ *   3. upsert our hooks in ~/.codex/hooks.json: the cache refresh at session start
+ *      (shared-hooks/session-refresh.js) and the simpl-checks ones (shared-hooks/simpl-checks.js)
  *
  * Always-on names are read from the generated cursor-rules/*.mdc frontmatter
  * (alwaysApply: true) so Cursor, Claude and Codex share one source of truth.
@@ -212,24 +213,29 @@ function codexHooksPath() {
   return path.join(home(), '.codex', 'hooks.json');
 }
 
-// The timeouts are Claude Code's for the same hooks (simpl-standards hooks.json).
-function simplChecksHooks(cacheDir) {
-  const script = path.join(cacheDir, 'scripts', 'shared-hooks', 'simpl-checks.js');
-  const handler = (event, timeout) => ({ type: 'command', command: `node "${script}" codex ${event}`, timeout });
+// The simpl-checks timeouts are Claude Code's for the same hooks (simpl-standards hooks.json), in
+// seconds in both. The refresh runs before the session's first request: it waits for the cache.
+function codexHooks(cacheDir) {
+  const shared = (script) => path.join(cacheDir, 'scripts', 'shared-hooks', script);
+  const checks = (event, timeout) => ({ type: 'command', command: `node "${shared('simpl-checks.js')}" codex ${event}`, timeout });
   return [
-    { event: 'PostToolUse', tail: 'codex post-edit', matcher: '^apply_patch$', handler: handler('post-edit', 10) },
-    { event: 'PreToolUse', tail: 'codex pre-push', matcher: '^Bash$', handler: handler('pre-push', 20) },
-    { event: 'PostToolUse', tail: 'codex post-bash', matcher: '^Bash$', handler: handler('post-bash', 15) },
-    { event: 'Stop', tail: 'codex stop', handler: handler('stop', 20) },
+    {
+      event: 'SessionStart', script: 'session-refresh.js', tail: '--codex-session-hook', matcher: '^(startup|resume|clear)$',
+      handler: { type: 'command', command: `node "${shared('session-refresh.js')}" --codex-session-hook`, timeout: 30 },
+    },
+    { event: 'PostToolUse', script: 'simpl-checks.js', tail: 'codex post-edit', matcher: '^apply_patch$', handler: checks('post-edit', 10) },
+    { event: 'PreToolUse', script: 'simpl-checks.js', tail: 'codex pre-push', matcher: '^Bash$', handler: checks('pre-push', 20) },
+    { event: 'PostToolUse', script: 'simpl-checks.js', tail: 'codex post-bash', matcher: '^Bash$', handler: checks('post-bash', 15) },
+    { event: 'Stop', script: 'simpl-checks.js', tail: 'codex stop', handler: checks('stop', 20) },
   ];
 }
 
-function isOurs(handler, tail) {
-  return typeof handler?.command === 'string' && handler.command.includes('simpl-checks.js') && handler.command.endsWith(tail);
+function isOurs(handler, script, tail) {
+  return typeof handler?.command === 'string' && handler.command.includes(script) && handler.command.endsWith(tail);
 }
 
 /**
- * Add the simpl-checks hooks to ~/.codex/hooks.json, or update our handler where it is:
+ * Add our hooks to ~/.codex/hooks.json, or update our handler where it is:
  * Codex keys a hook's trust to its event and position, so ours keeps its own, and
  * everything else stays as the developer left it, the other handlers and the matcher of
  * the group ours sits in included. Codex runs a new or changed hook only once the
@@ -252,11 +258,11 @@ function upsertCodexHooks(cacheDir) {
     throw new Error(`${dest}: expected {"hooks": {...}}; repair it before syncing`);
   }
   data.hooks = data.hooks || {};
-  for (const { event, tail, matcher, handler } of simplChecksHooks(cacheDir)) {
+  for (const { event, script, tail, matcher, handler } of codexHooks(cacheDir)) {
     const groups = data.hooks[event] ?? [];
     if (!Array.isArray(groups)) throw new Error(`${dest}: hooks.${event} must be an array; repair it before syncing`);
-    const group = groups.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isOurs(h, tail)));
-    if (group) group.hooks[group.hooks.findIndex((h) => isOurs(h, tail))] = handler;
+    const group = groups.find((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => isOurs(h, script, tail)));
+    if (group) group.hooks[group.hooks.findIndex((h) => isOurs(h, script, tail))] = handler;
     else groups.push({ ...(matcher ? { matcher } : {}), hooks: [handler] });
     data.hooks[event] = groups;
   }

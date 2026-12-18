@@ -273,7 +273,7 @@ Next steps:
 
 Cursor: sessionStart runs session-refresh (sha-based; emits rule version into context).
 Claude Code: SessionStart plugin-refresh updates stale plugins; marketplace autoUpdate is on.
-Codex: skills are symlinks to the cache, so a cache refresh updates them; session-refresh re-links on every Cursor/Claude session.
+Codex: skills are symlinks to the cache, so a cache refresh updates them; session-refresh re-links on every Cursor/Claude session, and on every Codex session once you trust its SessionStart hook (Codex asks at startup).
 Diagnose: bash scripts/doctor.sh
 Force: SIMPL_KNOWLEDGE_FORCE_REFRESH=1 or re-run this bootstrap.
 EOF

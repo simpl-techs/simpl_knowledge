@@ -7,6 +7,7 @@
  * Invoked by:
  * - Cursor: node adapter.js session-refresh (stdin has _harness: cursor)
  * - Claude Code: session-start-refresh.sh → --claude-session-hook
+ * - Codex: SessionStart in ~/.codex/hooks.json (sync-codex-knowledge.js) → --codex-session-hook
  *
  * Throttle: skip network fetch when state.json already records the same origin/main sha
  * checked within FETCH_MIN_INTERVAL_SEC (default 5m). Heavy work (reset, mdc copy) runs
@@ -375,7 +376,8 @@ function emitCursorContext(message) {
   process.stdout.write(`${JSON.stringify({ additional_context: message })}\n`);
 }
 
-function emitClaudeContext(message) {
+/** Claude Code and Codex read the same SessionStart answer. */
+function emitSessionStartContext(message) {
   process.stdout.write(
     `${JSON.stringify({
       hookSpecificOutput: {
@@ -480,7 +482,7 @@ function refreshSync({ cwd, needMdc, emit }) {
     fromCursor: emit === 'cursor',
   });
   if (emit === 'cursor') emitCursorContext(message);
-  if (emit === 'claude') emitClaudeContext(message);
+  if (emit === 'claude') emitSessionStartContext(message);
   return result;
 }
 
@@ -546,9 +548,25 @@ async function main() {
           appendRefreshLog('session-refresh: could not read repo drift report', e);
         }
       }
-      emitClaudeContext(message);
+      emitSessionStartContext(message);
     } catch (e) {
       appendRefreshLog('session-refresh --claude-session-hook failed', e);
+    }
+    return process.exit(0);
+  }
+
+  // Codex reads the org skills through symlinks into the cache: refreshed before the session's first
+  // request, a Mac where only Codex runs gets new rules too.
+  if (process.argv[2] === '--codex-session-hook') {
+    try {
+      const result = refreshSync({
+        cwd: process.cwd(),
+        needMdc: fs.existsSync(path.join(home(), '.cursor', 'rules')),
+        emit: null,
+      });
+      emitSessionStartContext(buildContextMessage({ sha: result.sha, error: result.error, fromCursor: false }));
+    } catch (e) {
+      appendRefreshLog('session-refresh --codex-session-hook failed', e);
     }
     return process.exit(0);
   }
