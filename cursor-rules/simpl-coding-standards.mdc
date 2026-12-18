@@ -75,7 +75,7 @@ Every service/library repo `<repo-name>/` has: `.agent/` (agent-facing docs: `SK
 
 - **Python**: absolute imports only, from the package root (`from simpl_tracker.events import ...`); never relative imports across subpackages.
 - **TypeScript**: path aliases (`@/components/...`), never deep `../../../`.
-- Deeper rules (no re-export shims, canonical-module imports, `TYPE_CHECKING` policy): `architecture-discipline` → *Files, imports and module hygiene*.
+- Deeper rules (no re-export shims, imports across components, `TYPE_CHECKING` policy): `architecture-discipline` → *Files, imports and module hygiene*.
 
 ## Build verification (TS/JS)
 
