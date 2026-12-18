@@ -800,6 +800,30 @@ poetry run ruff check .
 - Financials: `src/simpl_flow/pipelines/financials` (Revolut → `financials.ledger` daily at 03:00 UTC, then the balance Revolut reports → `financials.account_balance`, source `revolut_api`, one row a day, plus the ledger sum of each account `GET /accounts` does not list as active, such as a savings vault; simpl_api's ROI Summary reads it as cash, the ledger's drift beside it)
 - Internal conventions: `.agent/INTERNAL.md`
 
+## LinkedIn inbox and sends from the server
+
+`flows/linkedin_server_sync_flow.py` runs simpl_core's `services.linkedin_messaging` for the
+seats whose LinkedIn work runs on the server (`extension_proxy.seat_executor`), through each
+seat's own browser and the LinkedIn proxy. The logic is core's.
+
+- `gcp_linkedin_inbox` (every 5 minutes): one inbox walk, `run_inbox_walk` (3 minutes at
+  most).
+- `gcp_linkedin_sends` (every 5 minutes): up to three `run_sends_tick` a minute apart (per
+  seat: settle what reads saved, then at most one message or invitation); no tick starts
+  past 130 s into the run. A Cloud Run job takes about a minute to start inside the
+  deployment's slot, and a run still going when the next is due cancels it (`CANCEL_NEW`).
+- `gcp_linkedin_connections` (every 10 minutes): one `run_connection_sync` (new connections
+  filed and moved on to Connected, and the count of sent invitations).
+- Each run ends with the proxy alerts (`post_linkedin_proxy_alerts`), also when its work
+  raised, so they are checked whichever schedule is on.
+
+All three ship with their schedule off. This repo is relocked on a simpl_core that has
+`services.linkedin_messaging` (the core PRs of the server-side sync, merged) before the
+merge: on main's lock the module does not exist and the flows fail at import. They are
+switched on only after their proxy operations are enabled (simpl_core 20261211180000,
+20261211180100 and 20261211180200) and simpl_api's queue and unconfirmed-send migrations
+(20261211150000, 20261211160000, 20261211160100) are applied.
+
 ## Journey email authorization
 
 A provider call requires both `outcome=allow` and `status=RUNNING` from the final check. Core migration `20261217100000_precautionary_hold.sql` enforces temporary holds and rejects stale queued work. Each retry and fallback to a new thread must recheck. A refusal leaves the database decision in place.
