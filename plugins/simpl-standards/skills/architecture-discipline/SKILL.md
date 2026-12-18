@@ -42,8 +42,16 @@ This skill is **always-on**. It covers where code lives and how it composes. The
 - **Hard ceiling on file size:** warn at a few hundred lines, split at four-digit lines. Split files that house "everything for X" by responsibility. Resist context-window thinking: a file is not better because an LLM can load it whole, and large files concentrate change risk and mask coupling.
 - **An entry point is a wiring file.** It composes dependencies and starts the process; it hosts no business logic.
 - **No re-export shims.** When code moves, delete the old file instead of leaving a module that re-imports from the new location. `__init__.py` exports only the package's own code, never downstream modules to smooth over a move or rename.
-- **Import from the canonical module** that defines the symbol, not via wrapper packages or star re-exports.
-- **`TYPE_CHECKING` only for type-only imports that would otherwise cycle,** never to hide runtime imports. A lazy `from x import y` inside a property is acceptable to break a runtime cycle in factories/providers, but the path must be the canonical one.
+- **`TYPE_CHECKING` only for type-only imports that would otherwise cycle,** never to hide runtime imports. A lazy `from x import y` inside a property is acceptable to break a runtime cycle in factories/providers, but its path follows *Imports across components*.
+
+### Imports across components
+
+simpl_core is made of components. A component is a top-level package, `simpl_core/<name>/`. Under `services`, `repositories` and `models`, each subpackage is a component of its own, and their flat modules together form one more. A deeper subpackage belongs to its component, even with an `__init__` of its own.
+
+- **From another component or another repository, import a public name from the component:** `from simpl_core.<component> import <Name>`. The component's `__init__.py` lists its public names in `__all__`. Never import from its modules or subpackages, and never a name `__all__` does not list. Components on an import cycle are the exception, below.
+- **Inside a component, import from the module that defines the name,** never through the component's own `__init__`.
+- **Keep a public `__init__` light.** The import path does not widen a test run: test selection traces each name through the `__init__` to the module that defines it. An `__init__` that imports all its modules eagerly does widen it, because every importer then depends on all of them. Where it would pull in many modules, make it lazy with a module `__getattr__`; selection traces that map too.
+- **Between components on an import cycle, import from the defining module, new imports included, until the cycle is cut.** Going through an `__init__` there can fail at import time, depending on which module loads first. The `component-import` card says which imports can be rewritten now.
 
 ## Duplication
 
