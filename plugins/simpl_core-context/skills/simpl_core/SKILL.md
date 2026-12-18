@@ -6889,7 +6889,11 @@ search. The seed migrations' headers explain every key (`20261112100100`, `20261
     `claim.reclaim_after_s < finish_window_s`, engines only from
     `SUPPORTED_SEARCH_ENGINES` (yahoo,
     yandex; the search code imports the same constant), query templates with only
-    `QUERY_PLACEHOLDERS[subject_type]`, the subject's name as one quoted phrase and no `OR`
+    `QUERY_PLACEHOLDERS[subject_type]`, the subject's name as one quoted phrase (for a
+    company, or the query restricted to its own host: `site:{domain} news`, with
+    `{domain}` its `IdentityKeys.domain`; `SUBJECT_SITE_PLACEHOLDERS`; an older simpl_core
+    refuses `{domain}`, so every loader of the company policy runs a simpl_core that knows
+    it before a version using it is activated) and no `OR`
     or `|`, every question named by a query, `vat_code` never in `er.hard_keys`, and for
     fetch `server_wait.max_s < pages_due_s` (crawl: `server_wait` null), and with a
     heartbeat `pages_due_s` and `heartbeat.idle_s` at most `heartbeat.max_s`. So are the
