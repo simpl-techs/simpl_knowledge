@@ -1,14 +1,14 @@
 ---
 name: change-loop
-description: The loop every code change goes through around its pull request at simpl — `simpl-checks ready` before every push, a review by a fresh agent for yellow and red changes (`simpl-checks review`), then the PR's verdict and its `next`, a capped number of rounds, hand off at the cap. ALWAYS consult before pushing to a pull request, opening one (`gh pr create`), marking one ready (`gh pr ready`), when asked what CI or lanes said about a PR, or to pick up someone else's PR, and when a test fails on main (a `main-broken` issue), to know who fixes it and when.
+description: The loop every code change goes through around its pull request at simpl — a plan block and `simpl-checks plan` before the code of a yellow or red change, `simpl-checks ready` before every push, a review by a fresh agent for yellow and red changes (`simpl-checks review`), then the PR's verdict and its `next`, a capped number of rounds, hand off at the cap. ALWAYS consult before writing the code of a server, logic or data change, before pushing to a pull request, opening one (`gh pr create`), marking one ready (`gh pr ready`), when asked what CI or lanes said about a PR, or to pick up someone else's PR, and when a test fails on main (a `main-broken` issue), to know who fixes it and when.
 ---
 
 # Change loop
 
 ```text
-code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─► verdict ─► next
-  ▲                                                                       │
-  └──────────── fix the code, as the checks, the reviewer or the verdict say ◄┘
+plan ─► simpl-checks plan ─► code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─► verdict ─► next
+  ▲                                                                                                        │
+  └────────────── change the plan or the code, as the checks, the reviewer or the verdict say ◄────────────┘
 ```
 
 The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
@@ -32,6 +32,17 @@ Read `harness.json` next to this skill before starting a task, changing role or 
 - From the start of a code change, keep separate steps for testing the change, opening the PR, confirming the merge and verifying the release in production. Use the chat's built-in delivery steps when provided. Listing a step gives no permission to perform it.
 - Track every required PR. Keep the merge step open until they all merge. Keep the last step open until you verify the changed behaviour on the live version and record what you observed. A passing build or a merge alone proves neither.
 - If the user limits the work to a local change, say where it stopped and leave the release pending. Questions about existing code that require no edits need only the steps for the answer.
+
+## Before the code: the plan
+
+A yellow or red change (server code, logic, data, money, sends, access, configuration) starts with a plan block: what it means to do, in six TOML fields. A green one needs none.
+
+1. Write the block: `goal`, one sentence on what changes for whom; the paths it `touches`; its `new_modules`; the public names it removes (`public_removed`); the `tables` it migrates; the names it `reuses`. Each path or name starts with its repository's package (`simpl_core/services/example/`, `simpl_core.services.example.Name`), so one block can serve every pull request of a rollout.
+2. Run `simpl-checks plan --file -` with the block on stdin, in a quoted heredoc. It answers from policy and the code: where each new module sits in the layers, the import line for each name you reuse, who owns each table, who imports each name you remove, existing names that look like what you add, the tests the change selects, its colour and review, and the checks that will read it. It keeps the block for the branch.
+3. Act on each plan card before you write code: move the migration to the table's owner, import from a lower layer, reuse the existing name, keep an alias for a removed one. Run it again. A card your person accepts stays, with the reason in the pull request.
+4. Wrote code first? `simpl-checks plan --from-diff` drafts the block from the change. Write the goal and `reuses` yourself, check that the draft says what you meant, and pass the finished block to `simpl-checks plan --file -`: it replaces the draft.
+
+The block is never given to the fresh reviewer: its brief stays the change alone.
 
 ## Before every push
 
@@ -66,7 +77,7 @@ A change lanes' rules colour yellow or red (server code, logic, data, money, sen
 3. Check each finding against the code yourself. Fix the real ones, yourself. Reject the rest with the reason: the code already handles it, the case cannot happen, it is taste.
 4. Record the round: `simpl-checks review --record FILE` (`-` reads stdin), the reviewer's JSON with an `outcome` on each finding: `fixed`, or `rejected` with a `note`.
 5. A second round only when your fixes changed what the code does beyond the findings: step 1 again, with a new fresh agent. Two rounds at most; what is left is for the pull request's reviewer.
-6. Put `simpl-checks review --summary` in the pull request's description.
+6. Put `simpl-checks review --summary` in the pull request's description, and beside it the plan block that `simpl-checks plan --block` prints.
 
 Where no fresh agent can run (a tool with no subagents), `simpl-checks review --skip "<why>"` records that, and the summary says so. Merging main into the branch keeps its rounds, except for a yellow or red file of the change that main changed too: that one asks for a new round.
 
@@ -111,6 +122,7 @@ An open `main-broken` issue means main fails that test for everyone: every PR th
 - **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. Where lanes runs (the PR has a comment by `simpl-lanes[bot]`), a merge your person asked for is the label `simpl-merge`, added at once even while the checks run: lanes squash-merges the PR when the verdict on its head says `merge`, and never on red. No approval click and no `--admin` are needed. In a repository without lanes, `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
 - **Rounds are capped.** A round is a push that answers a failure: the verdict before it said `fix` or `hand_off`, or a job of the running checks had already failed. Any other push costs nothing, whatever it carries (merging main, a version bump, new code): one after a clean verdict (`merge`, `wait_for_approval`), or while the checks still run with nothing failed. `max_pr_rounds` (3 unless the repository's policy says otherwise) counts the rounds; a failing verdict with none left says `hand_off`.
 - **The stop condition is facts.** `simpl/checks` passing ends the loop. The notes in lanes' comment and the reviewer's findings are advice: act on the ones you agree with, never loop on them.
+- **Plan changes are shown, not blocked.** `ready`, `diff` and the verdict list what the change does that its plan block does not name. A deviation means the design moved: update the block in the description (lanes reads it at the next push or label), or change the code. Never loop on deviations: they are advice, like the notes.
 - **Fix the code, not the rules.** Skipping or rewriting a test that failed, changing a policy file, `.github` or test config, or asking for the `simpl-override` label is a person's call. If you conclude a failing test is wrong, say so in the PR and let a person decide.
 - **Picking up an existing PR.** Read `simpl-checks pr N --json` for the same facts the author's agent had. Follow `git-workflow` for the user's choice before reusing it for a new task.
 
