@@ -20,30 +20,19 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const {
+  home,
+  appendRefreshLog,
+  resolveCacheDir,
+  managedSources,
+  linkSkillsInto,
+} = require('./skill-links');
 
 const MARKER_START = '<!-- simpl_knowledge:start -->';
 const MARKER_END = '<!-- simpl_knowledge:end -->';
 
-function home() {
-  return os.homedir();
-}
-
 function appendLog(message, err) {
-  try {
-    const dir = path.join(home(), '.simpl_knowledge');
-    fs.mkdirSync(dir, { recursive: true });
-    const lines = [
-      `[${new Date().toISOString()}] sync-codex-knowledge: ${message}`,
-      err && (err.stack || String(err)),
-      '',
-    ].filter(Boolean);
-    fs.appendFileSync(path.join(dir, 'refresh.log'), lines.join('\n'));
-  } catch {
-    /* ignore logging failures */
-  }
-  console.error(`[simpl-hooks] sync-codex-knowledge: ${message}`);
-  if (err) console.error(err.stack || err);
+  appendRefreshLog('sync-codex-knowledge', message, err);
 }
 
 /** Both locations Codex reads global skills from (CLI and IDE builds differ). */
@@ -59,34 +48,6 @@ function agentsMdPath() {
 function codexDetected() {
   if (process.env.SIMPL_CODEX_FORCE === '1') return true;
   return fs.existsSync(path.join(home(), '.codex')) || skillDirs().some((d) => fs.existsSync(d));
-}
-
-function resolveCacheDir(explicit) {
-  if (explicit && fs.existsSync(explicit)) return path.resolve(explicit);
-  if (process.env.SIMPL_KNOWLEDGE_CACHE) {
-    const p = path.resolve(process.env.SIMPL_KNOWLEDGE_CACHE);
-    if (fs.existsSync(p)) return p;
-  }
-  const cache = path.join(home(), '.simpl_knowledge', 'cache');
-  return fs.existsSync(cache) ? cache : null;
-}
-
-/** Every skill shipped by the org plugins, keyed by directory name. */
-function managedSources(cacheDir) {
-  const pluginsRoot = path.join(cacheDir, 'plugins');
-  if (!fs.existsSync(pluginsRoot)) return [];
-  const out = [];
-  for (const plugin of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
-    if (!plugin.isDirectory()) continue;
-    const skillsRoot = path.join(pluginsRoot, plugin.name, 'skills');
-    if (!fs.existsSync(skillsRoot)) continue;
-    for (const skill of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
-      if (!skill.isDirectory()) continue;
-      const dir = path.join(skillsRoot, skill.name);
-      if (fs.existsSync(path.join(dir, 'SKILL.md'))) out.push({ name: skill.name, dir });
-    }
-  }
-  return out;
 }
 
 /** Skill dir names are matched loosely: rule files flatten `_` to `-`. */
@@ -116,41 +77,10 @@ function alwaysOnSkills(cacheDir, sources) {
   return [...names].sort();
 }
 
-/** Symlink managed skills into one dir, dropping links that no longer resolve. */
-function linkSkillsInto(destRoot, cacheDir, sources) {
-  fs.mkdirSync(destRoot, { recursive: true });
-
-  for (const entry of fs.readdirSync(destRoot, { withFileTypes: true })) {
-    const dest = path.join(destRoot, entry.name);
-    if (!fs.lstatSync(dest).isSymbolicLink()) continue;
-    if (entry.name === '.system') continue;
-    const target = path.resolve(destRoot, fs.readlinkSync(dest));
-    const legacyRoot = path.join(home(), '.claude', 'plugins', 'cache', 'simpl_knowledge');
-    const ours = target.startsWith(`${path.resolve(cacheDir)}${path.sep}`) || target.startsWith(`${legacyRoot}${path.sep}`);
-    if (ours) fs.unlinkSync(dest);
-  }
-
-  const linked = [];
-  const skipped = [];
-  for (const src of sources) {
-    const dest = path.join(destRoot, src.name);
-    if (fs.existsSync(dest) || fs.lstatSync(dest, { throwIfNoEntry: false })) {
-      skipped.push(src.name);
-      continue;
-    }
-    fs.symlinkSync(src.dir, dest);
-    linked.push(src.name);
-  }
-  if (skipped.length) {
-    appendLog(`${destRoot}: kept local skill dirs, not linked: ${skipped.join(', ')}`);
-  }
-  return { linked, skipped };
-}
-
 function linkSkills(cacheDir, sources) {
   return skillDirs().map((dir) => ({
     dir,
-    ...linkSkillsInto(dir, cacheDir, sources),
+    ...linkSkillsInto(dir, cacheDir, sources, appendLog),
   }));
 }
 

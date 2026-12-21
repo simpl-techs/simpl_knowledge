@@ -9,9 +9,10 @@ In pratica contiene:
 - **Un marketplace Claude Code**: `team-bootstrap.sh` lo aggiunge e installa i plugin `@simpl`; le sessioni successive si aggiornano da sole.
 - **Regole Cursor**: gli stessi contenuti vengono convertiti in file `.mdc` e installati in `~/.cursor/rules/`.
 - **Skill Codex**: gli stessi skill vengono linkati in `~/.agents/skills` e `~/.codex/skills`, con un blocco gestito in `~/.codex/AGENTS.md`.
+- **Plugin Antigravity**: `sync-antigravity-knowledge.js` installa un plugin gestito in `~/.gemini/config/plugins/simpl-knowledge/` con regole always-on (`rules/AGENTS.md`), skill linkati, `SessionStart` refresh/instincts e hook `simpl-checks`.
 - **Un catalogo delle librerie interne**: `catalog.md` / `catalog.json` dicono all’agent quali librerie esistono e quando usarle.
 - **Un template per repo libreria**: ogni libreria può pubblicare il proprio `.agent/SKILL.md` dentro questo marketplace.
-- **Hook condivisi**: aggiornano cache, regole Cursor, skill Codex e controlli base senza duplicare logica tra i tre strumenti.
+- **Hook condivisi**: aggiornano cache, regole Cursor, skill Codex, plugin Antigravity e controlli `simpl-checks` senza duplicare logica tra gli strumenti.
 
 ## Modello mentale
 
@@ -27,9 +28,11 @@ flowchart LR
   syncPr --> marketplace[Marketplace Claude]
   syncPr --> cursorRules[Regole Cursor]
   syncPr --> codexSkills[Skill Codex]
+  syncPr --> agyPlugin[Plugin Antigravity]
   marketplace --> devAgent[Agent del developer]
   cursorRules --> devAgent
   codexSkills --> devAgent
+  agyPlugin --> devAgent
 ```
 
 ## Componenti principali

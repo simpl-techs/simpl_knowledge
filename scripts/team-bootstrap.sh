@@ -10,15 +10,16 @@
 # Private repo: raw URL returns 404 without a token — use local bash above, or GitHub API + gh auth token (see docs/human/QUICKSTART.md).
 #
 # What it does:
-#   1. Detects which tools are installed (Claude Code, Cursor, Codex, Node)
+#   1. Detects which tools are installed (Claude Code, Cursor, Codex, Antigravity, Node)
 #   2. Points Claude Code at the simpl marketplace
 #   3. Installs recommended plugins (simpl-standards, simpl-memory, simpl-libraries)
 #   4. Copies the generated Cursor rules to ~/.cursor/rules/
 #   5. Installs global Cursor sessionStart → session-refresh and the simpl-checks hooks (adapter + hooks.json merge + shared-hooks copy)
 #   6. Links org skills into ~/.agents/skills + ~/.codex/skills, managed block in ~/.codex/AGENTS.md, simpl-checks hooks in ~/.codex/hooks.json
-#   7. Installs simpl-checks, the checks before a push (venv in ~/.simpl/simpl-checks, Python 3.12+)
-#   8. Adds `Simpl-Rules: <simpl_knowledge sha>` to commits in simpl-techs repos (global git config hook, git 2.54+)
-#   9. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
+#   7. Installs the managed Antigravity plugin at ~/.gemini/config/plugins/simpl-knowledge/ (rules, skills, SessionStart refresh/instincts, simpl-checks hooks)
+#   8. Installs simpl-checks, the checks before a push (venv in ~/.simpl/simpl-checks, Python 3.12+)
+#   9. Adds `Simpl-Rules: <simpl_knowledge sha>` to commits in simpl-techs repos (global git config hook, git 2.54+)
+#  10. Verifies AgentShield is callable (`npx ecc-agentshield --version`)
 #
 # Idempotent: re-run to align detected agents with the published cache.
 # Preserves personal skill directories and text outside managed markers.
@@ -59,6 +60,7 @@ say "1. Detecting environment"
 HAS_CLAUDE=false
 HAS_CURSOR=false
 HAS_CODEX=false
+HAS_ANTIGRAVITY=false
 HAS_NODE=false
 
 MARKETPLACE_CACHE="${HOME}/.simpl_knowledge/cache"
@@ -96,6 +98,18 @@ else
   skip "Codex not detected"
 fi
 
+if command -v agy >/dev/null 2>&1 \
+  || [ -d "${HOME}/.gemini/antigravity" ] \
+  || [ -d "${HOME}/.gemini/antigravity-cli" ] \
+  || [ -d "${HOME}/.gemini/antigravity-ide" ] \
+  || [ -d "${HOME}/.gemini/config" ] \
+  || [ -d "${HOME}/Library/Application Support/Antigravity" ]; then
+  HAS_ANTIGRAVITY=true
+  ok "Antigravity detected"
+else
+  skip "Antigravity not detected"
+fi
+
 if command -v node >/dev/null 2>&1; then
   HAS_NODE=true
   ok "Node $(node --version) available"
@@ -103,8 +117,8 @@ else
   skip "Node/npx not available — AgentShield will be skipped"
 fi
 
-if [ "$HAS_CLAUDE" = "false" ] && [ "$HAS_CURSOR" = "false" ] && [ "$HAS_CODEX" = "false" ]; then
-  warn "None of Claude Code, Cursor or Codex detected. Install one and re-run."
+if [ "$HAS_CLAUDE" = "false" ] && [ "$HAS_CURSOR" = "false" ] && [ "$HAS_CODEX" = "false" ] && [ "$HAS_ANTIGRAVITY" = "false" ]; then
+  warn "None of Claude Code, Cursor, Codex or Antigravity detected. Install one and re-run."
   exit 1
 fi
 echo
@@ -114,7 +128,7 @@ if [ "$HAS_NODE" != "true" ] || ! command -v python3 >/dev/null 2>&1 || ! comman
   exit 1
 fi
 if [ "$DRY_RUN" = "true" ]; then
-  say "Preview: refresh cache; configure detected agents; install core Claude plugins; sync Cursor hooks/rules and Codex skills; run doctor."
+  say "Preview: refresh cache; configure detected agents; install core Claude plugins; sync Cursor hooks/rules, Codex skills and Antigravity plugin; run doctor."
   exit 0
 fi
 
@@ -210,6 +224,19 @@ if [ "$HAS_CODEX" = "true" ]; then
   echo
 fi
 
+# --- 4b. Antigravity: managed plugin (rules + hooks + skills) -------------
+if [ "$HAS_ANTIGRAVITY" = "true" ]; then
+  say "4b. Antigravity plugin (rules + simpl-checks hooks + skills)"
+  AGY_SYNC="$SCRIPT_ROOT/shared-hooks/sync-antigravity-knowledge.js"
+  if [ "$HAS_NODE" = "true" ] && [ -f "$AGY_SYNC" ]; then
+    SIMPL_ANTIGRAVITY_FORCE=1 node "$AGY_SYNC" "$MARKETPLACE_CACHE"
+    ok "   Plugin synced to ~/.gemini/config/plugins/simpl-knowledge (rules, hooks, skills)"
+  else
+    warn "   Needs Node — install Node and re-run to enable Antigravity plugin"
+  fi
+  echo
+fi
+
 # --- 5. simpl-checks: the checks before a push ----------------------------
 say "5. simpl-checks (the change-loop skill and the simpl-standards hooks run it)"
 SIMPL_CHECKS_INSTALL="$SCRIPT_ROOT/../plugins/simpl-standards/scripts/simpl-checks/install.sh"
@@ -273,7 +300,8 @@ Next steps:
 
 Cursor: sessionStart runs session-refresh (sha-based; emits rule version into context).
 Claude Code: SessionStart plugin-refresh updates stale plugins; marketplace autoUpdate is on.
-Codex: skills are symlinks to the cache, so a cache refresh updates them; session-refresh re-links on every Cursor/Claude session, and on every Codex session once you trust its SessionStart hook (Codex asks at startup).
+Codex: skills are symlinks to the cache, so a cache refresh updates them; session-refresh re-links on every Cursor/Claude/Antigravity session, and on every Codex session once you trust its SessionStart hook (Codex asks at startup).
+Antigravity: managed plugin at ~/.gemini/config/plugins/simpl-knowledge loads always-on rules, org skills, SessionStart refresh/instincts, and simpl-checks hooks.
 Diagnose: bash scripts/doctor.sh
 Force: SIMPL_KNOWLEDGE_FORCE_REFRESH=1 or re-run this bootstrap.
 EOF

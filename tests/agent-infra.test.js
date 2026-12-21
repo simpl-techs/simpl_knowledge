@@ -7,26 +7,79 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const temporary = [];
 function write(file, data) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); }
+function buildUpstream(temp) {
+  const upstream = path.join(temp, 'upstream.git');
+  const dirty = execFileSync('git', ['-C', root, 'status', '--porcelain', '-uall', '-z'], { encoding: 'utf8' });
+  if (!dirty) {
+    // Actions checks out PRs detached; expose that exact commit as the fixture main.
+    execFileSync('git', ['clone', '--quiet', '--bare', root, upstream]);
+    execFileSync('git', ['--git-dir', upstream, 'update-ref', 'refs/heads/main', execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()]);
+    execFileSync('git', ['--git-dir', upstream, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+    return upstream;
+  }
+  const stage = path.join(temp, 'stage');
+  execFileSync('git', ['clone', '--quiet', root, stage]);
+  const entries = dirty.split('\0');
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const status = entry.slice(0, 2);
+    const rel = entry.slice(3);
+    if (status[0] === 'R' || status[0] === 'C' || status[1] === 'R' || status[1] === 'C') {
+      const oldRel = entries[++i];
+      if (oldRel && (status[0] === 'R' || status[1] === 'R')) {
+        fs.rmSync(path.join(stage, oldRel), { recursive: true, force: true });
+      }
+    }
+    if (!rel) continue;
+    const src = path.join(root, rel);
+    const dst = path.join(stage, rel);
+    if (status.includes('D') || !fs.existsSync(src)) {
+      fs.rmSync(dst, { recursive: true, force: true });
+    } else if (fs.statSync(src).isFile()) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+      fs.chmodSync(dst, fs.statSync(src).mode);
+    }
+  }
+  const emptyGitConfig = path.join(temp, 'empty.gitconfig');
+  fs.writeFileSync(emptyGitConfig, '');
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyGitConfig,
+    GIT_AUTHOR_NAME: 'test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  execFileSync('git', ['-C', stage, 'add', '-A'], { env: gitEnv });
+  execFileSync('git', ['-C', stage, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '--quiet', '-m', 'test: working tree snapshot'], { env: gitEnv });
+  execFileSync('git', ['clone', '--quiet', '--bare', stage, upstream]);
+  execFileSync('git', ['--git-dir', upstream, 'update-ref', 'refs/heads/main', execFileSync('git', ['-C', stage, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()]);
+  execFileSync('git', ['--git-dir', upstream, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  fs.rmSync(stage, { recursive: true, force: true });
+  return upstream;
+}
 function fixture(agents = ['codex', 'cursor']) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'simpl-infra-'));
   temporary.push(temp);
   const home = path.join(temp, 'home with spaces');
   const bin = path.join(temp, 'bin');
-  // Actions checks out PRs detached; expose that exact commit as the fixture main.
-  const upstream = path.join(temp, 'upstream.git');
-  execFileSync('git', ['clone', '--quiet', '--bare', root, upstream]);
-  execFileSync('git', ['--git-dir', upstream, 'update-ref', 'refs/heads/main', execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()]);
-  execFileSync('git', ['--git-dir', upstream, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  const upstream = buildUpstream(temp);
   fs.mkdirSync(home); fs.mkdirSync(bin);
   for (const name of ['git', 'bash', 'sh', 'dirname', 'mkdir', 'cp', 'mv', 'rm', 'cat', 'head', 'date', 'sed', 'python3']) {
     const executable = execFileSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
     fs.symlinkSync(executable, path.join(bin, name));
   }
   fs.symlinkSync(process.execPath, path.join(bin, 'node'));
-  for (const agent of agents) fs.mkdirSync(path.join(home, `.${agent}`));
-  const env = { ...process.env, HOME: home, PATH: bin, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temp, 'gitconfig'),
+  for (const agent of agents) {
+    const dir = agent === 'antigravity' ? path.join(home, '.gemini', 'antigravity') : path.join(home, `.${agent}`);
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const env = { ...process.env, HOME: home, PATH: bin, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temp, 'gitconfig'),
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${upstream}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/simpl-techs/simpl_knowledge.git' };
-  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SIMPL_KNOWLEDGE_CACHE', 'SIMPL_KNOWLEDGE_FORCE_REFRESH', 'SIMPL_SHARED_HOOKS', 'VALIDATE_BASE_REF', 'GITHUB_BASE_REF', 'GITHUB_WORKSPACE']) delete env[key];
+  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SIMPL_KNOWLEDGE_CACHE', 'SIMPL_KNOWLEDGE_FORCE_REFRESH', 'SIMPL_SHARED_HOOKS', 'SIMPL_CODEX_FORCE', 'SIMPL_ANTIGRAVITY_FORCE', 'SIMPL_CHECKS_SKIP_REFRESH', 'VALIDATE_BASE_REF', 'GITHUB_BASE_REF', 'GITHUB_WORKSPACE']) delete env[key];
   return { temp, home, bin, env, upstream, cache: path.join(home, '.simpl_knowledge/cache') };
 }
 function run(f, command, args, options = {}) {
@@ -74,6 +127,51 @@ describe('team bootstrap', () => {
     succeeds(sync(f));
     const instructions = fs.readFileSync(path.join(f.home, '.codex/AGENTS.md'), 'utf8');
     assert.ok(instructions.includes('~/.agents/skills/change-loop/harness.json'));
+  });
+  it('installs Antigravity alone without requiring Claude, Cursor or Codex and stays idempotent', () => {
+    const f = fixture(['antigravity']);
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const lists = JSON.parse(fs.readFileSync(path.join(root, 'plugins/simpl-standards/always-on.json'), 'utf8'));
+    const doppler = fs.readFileSync(path.join(root, 'plugins/simpl-standards/skills/doppler/SKILL.md'), 'utf8');
+    const modelKeysRule = doppler.match(/^## Model keys[^\n]*\n([\s\S]*?)\nMaintainers:/m)[1].trim();
+
+    const first = bootstrap(f);
+    succeeds(first);
+    const rulesBefore = fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8');
+    const second = bootstrap(f);
+
+    succeeds(second);
+    assert.match(first.stdout, /doctor OK/);
+    assert.equal(fs.existsSync(path.join(f.home, '.cursor')), false);
+    assert.equal(fs.existsSync(path.join(f.home, '.codex')), false);
+    assert.equal(fs.existsSync(path.join(f.home, '.agents')), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')).name, 'simpl-knowledge');
+    assert.equal(fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8'), rulesBefore);
+    assert.ok(Buffer.byteLength(rulesBefore, 'utf8') <= 24000);
+    assert.match(rulesBefore, /^<!-- Managed by simpl_knowledge[\s\S]*# Candor\n[\s\S]*Disagree, then follow/);
+    assert.doesNotMatch(rulesBefore, /^name: candor/m);
+    assert.ok(rulesBefore.includes(`# Model keys in every session\n\n${modelKeysRule}\n`));
+    assert.ok(rulesBefore.indexOf('# Model keys in every session') < rulesBefore.indexOf('# simpl standards in coding sessions'));
+    for (const name of [...lists.coding_start, ...lists.coding_on_demand]) {
+      assert.ok(rulesBefore.includes(`\`${name}\``), `missing ${name} in rules/AGENTS.md`);
+    }
+    assert.ok(rulesBefore.includes('catalog.md'));
+    const hooks = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hooks.json'), 'utf8'));
+    assert.deepEqual(Object.keys(hooks).sort(), [
+      'simpl-checks-flush',
+      'simpl-checks-post-bash',
+      'simpl-checks-post-edit',
+      'simpl-checks-pre-push',
+      'simpl-checks-stop',
+      'simpl-memory-instincts',
+      'simpl-session-refresh',
+    ]);
+    const skillStat = fs.lstatSync(path.join(pluginDir, 'skills/git-workflow'));
+    assert.ok(skillStat.isDirectory() && !skillStat.isSymbolicLink());
+    assert.equal(
+      fs.readFileSync(path.join(pluginDir, 'skills/git-workflow/SKILL.md'), 'utf8'),
+      fs.readFileSync(path.join(f.cache, 'plugins/simpl-standards/skills/git-workflow/SKILL.md'), 'utf8'),
+    );
   });
   it('leaves the filesystem untouched in dry-run mode', () => {
     const f = fixture();
@@ -429,5 +527,194 @@ describe('legacy cache migration', () => {
     assert.ok(fs.readdirSync(path.join(f.home, '.simpl_knowledge/backups')).some(file => file.startsWith('legacy-cache-')));
     assert.equal(fs.realpathSync(path.join(f.home, '.codex/skills/git-workflow')), fs.realpathSync(path.join(f.cache, 'plugins/simpl-standards/skills/git-workflow')));
     assert.match(result.stdout, /doctor OK/);
+  });
+});
+
+describe('Antigravity sync, doctor, and SessionStart adapter', () => {
+  function syncAntigravity(f) {
+    return run(f, process.execPath, [path.join(root, 'scripts/shared-hooks/sync-antigravity-knowledge.js'), f.cache]);
+  }
+
+  it('preserves installed plugin when cache rules disappear and flags local skill conflicts', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const rulesFile = path.join(pluginDir, 'rules/AGENTS.md');
+    const before = fs.readFileSync(rulesFile, 'utf8');
+    fs.rmSync(path.join(f.cache, 'plugins/simpl-standards/always-on.json'));
+
+    const missingRules = syncAntigravity(f);
+    assert.notEqual(missingRules.status, 0);
+    assert.equal(fs.readFileSync(rulesFile, 'utf8'), before);
+
+    succeeds(run(f, 'git', ['-C', f.cache, 'checkout', '--', 'plugins/simpl-standards/always-on.json']));
+    const skillDest = path.join(pluginDir, 'skills/git-workflow');
+    const personal = path.join(f.temp, 'personal-skill');
+    write(path.join(personal, 'SKILL.md'), 'Personal skill.');
+    fs.rmSync(skillDest, { recursive: true, force: true });
+    fs.symlinkSync(personal, skillDest);
+
+    const conflict = syncAntigravity(f);
+    const doctor = run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]);
+
+    assert.notEqual(conflict.status, 0);
+    assert.equal(fs.readlinkSync(skillDest), personal);
+    assert.notEqual(doctor.status, 0);
+    assert.match(doctor.stdout, /missing or incorrect Antigravity skill git-workflow/);
+
+    // Migrates legacy cache symlinks to real copied directories (no escaping symlinks),
+    // and recovers cleanly from an interrupted sync without a central state file.
+    fs.unlinkSync(skillDest);
+    fs.symlinkSync(path.join(f.cache, 'plugins/simpl-standards/skills/git-workflow'), skillDest);
+    succeeds(syncAntigravity(f));
+    const st = fs.lstatSync(skillDest);
+    assert.ok(st.isDirectory() && !st.isSymbolicLink());
+    assert.ok(fs.existsSync(path.join(skillDest, '.simpl-managed')));
+    fs.rmSync(path.join(skillDest, 'SKILL.md'));
+    succeeds(syncAntigravity(f));
+    succeeds(run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]));
+  });
+
+  it('runs SessionStart session-refresh via adapter, updates to a newer release, surfaces repo drift, and emits strict injectSteps', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const adapter = path.join(pluginDir, 'scripts/adapter.js');
+
+    const nextClone = path.join(f.temp, 'upstream-next');
+    succeeds(run(f, 'git', ['clone', '--quiet', f.upstream, nextClone]));
+    const manifestPath = path.join(nextClone, 'plugins/simpl-standards/.claude-plugin/plugin.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.version = '0.99.0';
+    write(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const gitEnv = {
+      ...f.env,
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    succeeds(run(f, 'git', ['-C', nextClone, 'commit', '--quiet', '-am', 'test: bump version'], { env: gitEnv }));
+    succeeds(run(f, 'git', ['-C', nextClone, 'push', '--quiet', 'origin', 'main'], { env: gitEnv }));
+    const expected = execFileSync('git', ['-C', nextClone, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+    fs.rmSync(path.join(pluginDir, 'skills/git-workflow'), { recursive: true, force: true });
+    write(path.join(pluginDir, 'rules/AGENTS.md'), 'stale');
+    // Match exact schema written by repo-context-check.js (items[].status, no top-level hasDrift).
+    write(
+      path.join(f.temp, '.claude/.simpl-repo-report.json'),
+      JSON.stringify({ generated_at: new Date().toISOString(), repo_name: 'demo', items: [{ path: 'CLAUDE.md', status: 'outdated' }] }),
+    );
+
+    const result = run(f, process.execPath, [adapter, 'session-refresh'], {
+      cwd: pluginDir,
+      env: { ...f.env, SIMPL_CHECKS_SKIP_REFRESH: '1' },
+      input: JSON.stringify({ hookEventName: 'SessionStart', cwd: f.temp, workspacePaths: [f.temp] }),
+    });
+
+    succeeds(result);
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual(Object.keys(output), ['injectSteps']);
+    const msg = output.injectSteps[0].systemMessage.systemMessage;
+    assert.match(msg, new RegExp(expected.slice(0, 12)));
+    assert.match(msg, /Repo template drift detected/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8')).version, '0.99.0');
+    const skillStat = fs.lstatSync(path.join(pluginDir, 'skills/git-workflow'));
+    assert.ok(skillStat.isDirectory() && !skillStat.isSymbolicLink());
+    assert.match(fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8'), /# Model keys in every session/);
+    assert.ok(fs.existsSync(path.join(pluginDir, 'catalog.md')));
+    succeeds(run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]));
+  });
+
+  it('runs SessionStart load-instincts in payload.cwd and translates team instincts to injectSteps', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const adapter = path.join(pluginDir, 'scripts/adapter.js');
+    const sampleRepo = path.join(f.temp, 'sample-repo');
+    fs.mkdirSync(sampleRepo, { recursive: true });
+    succeeds(run(f, 'git', ['-C', sampleRepo, 'init', '--quiet']));
+
+    write(path.join(f.cache, 'team-instincts/instincts.jsonl'), '');
+    const empty = run(f, process.execPath, [adapter, 'load-instincts'], {
+      cwd: pluginDir,
+      input: JSON.stringify({ hookEventName: 'SessionStart', cwd: sampleRepo }),
+    });
+    succeeds(empty);
+    assert.deepEqual(JSON.parse(empty.stdout), {});
+
+    write(
+      path.join(f.cache, 'team-instincts/instincts.jsonl'),
+      `${JSON.stringify({ hash: 'h1', category: 'testing', team_count: 3, pattern: 'Use node:test', suggestion: 'Run node --test' })}\n`,
+    );
+    const populated = run(f, process.execPath, [adapter, 'load-instincts'], {
+      cwd: pluginDir,
+      input: JSON.stringify({ hookEventName: 'SessionStart', cwd: sampleRepo }),
+    });
+    succeeds(populated);
+    const out = JSON.parse(populated.stdout);
+    assert.deepEqual(Object.keys(out), ['injectSteps']);
+    assert.match(out.injectSteps[0].systemMessage.systemMessage, /Use node:test/);
+  });
+
+  it('still syncs Antigravity plugin when Codex sync fails during session-refresh', () => {
+    const f = fixture(['codex', 'antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const adapter = path.join(pluginDir, 'scripts/adapter.js');
+
+    // Break Codex AGENTS.md markers so sync-codex-knowledge.js exits nonzero.
+    write(path.join(f.home, '.codex/AGENTS.md'), '<!-- simpl_knowledge:start -->\nbroken without end marker\n');
+    write(path.join(pluginDir, 'rules/AGENTS.md'), 'stale');
+
+    const result = run(f, process.execPath, [adapter, 'session-refresh'], {
+      cwd: pluginDir,
+      env: { ...f.env, SIMPL_CHECKS_SKIP_REFRESH: '1', SIMPL_KNOWLEDGE_FORCE_REFRESH: '1' },
+      input: JSON.stringify({ hookEventName: 'SessionStart', cwd: f.temp }),
+    });
+
+    succeeds(result);
+    const out = JSON.parse(result.stdout);
+    assert.deepEqual(Object.keys(out), ['injectSteps']);
+    assert.match(out.injectSteps[0].systemMessage.systemMessage, /WARNING: last refresh failed: codex:/);
+    assert.match(fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8'), /# Model keys in every session/);
+  });
+});
+
+describe('secret-scan heuristic', () => {
+  const scanner = path.join(root, 'scripts/shared-hooks/secret-scan.js');
+  function scan(toolInput) {
+    return spawnSync(process.execPath, [scanner], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_input: toolInput }),
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+  }
+
+  it('allows long filesystem paths while blocking explicit, webhook, and slash-containing base64 secrets', () => {
+    const absPath = scan({ Path: '/Users/alice/workspace/simpl/prod/simpl_knowledge/scripts/shared-hooks/secret-scan.js', CommandLine: 'git -C /Users/alice/workspace/simpl/prod/simpl_knowledge status' });
+    const camelPath = scan({ Path: '/Users/MyName/Workspace/BigQuickFox/src/MyComponentV2/Zone48/Handler9/index.ts' });
+    const t0 = Date.now();
+    const acronymPath = scan({ Path: '/Users/alice/projects/handlecustomeronboardingwebhookURL/index.ts' });
+    assert.ok(Date.now() - t0 < 2000, 'secret-scan must stay linear time (no ReDoS)');
+    const relPath = scan({ Path: 'src/simpl_api/routes/outreach_campaigns_controller.py' });
+    const explicit = scan({ CommandLine: `echo ${['ghp', 'a'.repeat(40)].join('_')}` });
+    const randomToken = scan({ CommandLine: `TOKEN=${['9aB2cD4eF6gH8jK0mN', '3pQ5rS7tU9vW1xY2zA4bC6dE8fG'].join('')}` });
+    const base64WithSlashes = scan({ CommandLine: `AWS_SECRET=${['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/')}` });
+    const leadingSlashBase64 = scan({ CommandLine: `SECRET=/${['JalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/')}` });
+    const webhookUrl = scan({
+      CommandLine: `curl https://discord.com/api/webhooks/000000000000000000/${['Ab3Cd9Ef2Gh8Ij4Kl0Mn6Op1Qr7St5Uv3W', 'x9Yz2Ab4Cd6Ef8Gh0Ij2Kl4Mn6Op8Qr0St'].join('')}`,
+    });
+
+    assert.equal(absPath.status, 0, absPath.stderr);
+    assert.equal(camelPath.status, 0, camelPath.stderr);
+    assert.equal(acronymPath.status, 0, acronymPath.stderr);
+    assert.equal(relPath.status, 0, relPath.stderr);
+    assert.equal(explicit.status, 2);
+    assert.match(explicit.stderr, /GitHub PAT/);
+    for (const secret of [randomToken, base64WithSlashes, leadingSlashBase64, webhookUrl]) {
+      assert.equal(secret.status, 2);
+      assert.match(secret.stderr, /high-entropy token/);
+    }
   });
 });

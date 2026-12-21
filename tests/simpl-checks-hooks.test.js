@@ -198,3 +198,137 @@ describe('simpl-checks.js as a hook', () => {
     assert.match(unknown.stderr, /usage: simpl-checks\.js/);
   });
 });
+
+describe('simpl-checks from Antigravity', () => {
+  it('holds a push back with decision deny, prefers toolCall.args.Cwd, and emits empty protojson otherwise (never allow)', () => {
+    const dir = temp(); fakeSimplChecks(dir);
+    const pushPayload = {
+      hookEventName: 'PreToolUse',
+      conversationId: 'conv-0000',
+      cwd: '/work/parent-dir',
+      toolCall: { id: 'toolu_1', name: 'run_command', args: { CommandLine: 'git push origin feature/x', Cwd: '/work/parent-dir/example-repo' } },
+    };
+
+    const sent = requests('antigravity', 'pre-push', pushPayload, {});
+    const ignored = requests('antigravity', 'pre-push', { ...pushPayload, toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'ls -la' } } }, {});
+    const denied = hook(dir, ['antigravity', 'pre-push'], pushPayload, { FAKE_ANSWER: JSON.stringify(held) });
+    const clean = hook(dir, ['antigravity', 'pre-push'], pushPayload, { FAKE_ANSWER: '' });
+    const skipped = hook(dir, ['antigravity', 'pre-push'], { ...pushPayload, toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'ls -la' } } }, { FAKE_ANSWER: JSON.stringify(held) });
+
+    assert.deepEqual(sent, [{ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push origin feature/x' }, cwd: '/work/parent-dir/example-repo', session_id: 'conv-0000', _harness: 'antigravity' }]);
+    assert.deepEqual(ignored, []);
+    assert.equal(denied.status, 0, denied.stderr);
+    assert.deepEqual(JSON.parse(denied.stdout), { decision: 'deny', reason: held.hookSpecificOutput.permissionDecisionReason });
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.deepEqual(JSON.parse(clean.stdout), {});
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.deepEqual(JSON.parse(skipped.stdout), {});
+  });
+
+  it('stashes post-edit and post-bash findings into per-event scratch files and injects them once on PreInvocation flush-pending', () => {
+    const dir = temp(); fakeSimplChecks(dir);
+    const artifactDir = path.join(dir, 'artifacts');
+    const editPayload = {
+      hookEventName: 'PostToolUse',
+      conversationId: 'conv-0000',
+      cwd: '/work/example-repo',
+      artifactDirectoryPath: artifactDir,
+      toolCall: { id: 't1', name: 'edit_file', args: { Path: '/work/example-repo/src/app.py' } },
+    };
+    const bashPayload = {
+      hookEventName: 'PostToolUse',
+      conversationId: 'conv-0000',
+      cwd: '/work/parent-dir',
+      artifactDirectoryPath: artifactDir,
+      result: 'https://github.com/simpl-techs/example/pull/42\n',
+      toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'gh pr create --fill', Cwd: '/work/parent-dir/example-repo' } },
+    };
+    const preInvPayload = {
+      hookEventName: 'PreInvocation',
+      conversationId: 'conv-0000',
+      cwd: '/work/example-repo',
+      artifactDirectoryPath: artifactDir,
+      invocationNum: 1,
+    };
+
+    const errored = requests('antigravity', 'post-edit', { ...editPayload, error: 'failed' }, {});
+    const editRes = hook(dir, ['antigravity', 'post-edit'], editPayload, { FAKE_ANSWER: JSON.stringify(cards('Fix app.py.')) });
+    const bashRes = hook(dir, ['antigravity', 'post-bash'], bashPayload, { FAKE_ANSWER: JSON.stringify(hint('Start simpl-checks wait.')) });
+    const pendingDir = path.join(artifactDir, 'scratch', '.simpl-checks-pending');
+    assert.equal(fs.readdirSync(pendingDir).filter((n) => n.endsWith('.json')).length, 2);
+    const flushed = hook(dir, ['antigravity', 'flush-pending'], preInvPayload, {});
+    const flushedAgain = hook(dir, ['antigravity', 'flush-pending'], preInvPayload, {});
+
+    assert.deepEqual(errored, []);
+    // PostToolUse never sets overwriteResult; it always returns {}.
+    assert.equal(editRes.status, 0, editRes.stderr);
+    assert.deepEqual(JSON.parse(editRes.stdout), {});
+    assert.equal(bashRes.status, 0, bashRes.stderr);
+    assert.deepEqual(JSON.parse(bashRes.stdout), {});
+
+    assert.equal(flushed.status, 0, flushed.stderr);
+    const out = JSON.parse(flushed.stdout);
+    assert.deepEqual(Object.keys(out), ['injectSteps']);
+    assert.deepEqual(out.injectSteps, [
+      { systemMessage: { systemMessage: `${NOTICE}\n\nFix app.py.` } },
+      { systemMessage: { systemMessage: 'Start simpl-checks wait.' } },
+    ]);
+    assert.equal(flushedAgain.status, 0, flushedAgain.stderr);
+    assert.deepEqual(JSON.parse(flushedAgain.stdout), {});
+    assert.equal(fs.existsSync(pendingDir), false);
+    const sent = recorded(dir);
+    assert.equal(sent[1].cwd, '/work/parent-dir/example-repo');
+    assert.equal(sent[1].tool_response, 'https://github.com/simpl-techs/example/pull/42\n');
+  });
+
+  it('dates Stop from Antigravity transcript created_at, emits decision continue, and skips continuationActive or errors', () => {
+    const dir = temp(); fakeSimplChecks(dir);
+    const transcript = path.join(dir, 'transcript.jsonl');
+    fs.writeFileSync(transcript, `${JSON.stringify({ step_index: 0, created_at: '2026-12-21T10:00:00Z' })}\n`);
+    const stopPayload = {
+      hookEventName: 'Stop',
+      conversationId: 'conv-0000',
+      cwd: '/work/example-repo',
+      transcriptPath: transcript,
+      terminationReason: 'NO_TOOL_CALL',
+      continuationActive: false,
+    };
+
+    const continued = requests('antigravity', 'stop', { ...stopPayload, continuationActive: true }, {});
+    const waitingBg = requests('antigravity', 'stop', { ...stopPayload, fullyIdle: false }, {});
+    const errored = requests('antigravity', 'stop', { ...stopPayload, terminationReason: 'ERROR' }, {});
+    const heldStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: JSON.stringify(cards('Run tests.')) });
+    const cleanStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: '' });
+
+    assert.deepEqual(continued, []);
+    assert.deepEqual(waitingBg, []);
+    assert.deepEqual(errored, []);
+    assert.equal(heldStop.status, 0, heldStop.stderr);
+    assert.deepEqual(JSON.parse(heldStop.stdout), { decision: 'continue', reason: `${NOTICE}\n\nRun tests.` });
+    assert.equal(cleanStop.status, 0, cleanStop.stderr);
+    assert.deepEqual(JSON.parse(cleanStop.stdout), {});
+    const [sent] = recorded(dir);
+    assert.equal(sent._session_started_at, '2026-12-21T10:00:00Z');
+    assert.equal(sent._harness, 'antigravity');
+    assert.equal(fs.existsSync(sent.transcript_path), false);
+  });
+
+  it('fails open with valid empty protojson when simpl-checks is missing or fails', () => {
+    const dir = temp();
+    const pushPayload = {
+      hookEventName: 'PreToolUse',
+      conversationId: 'conv-0000',
+      cwd: '/work/example-repo',
+      toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'git push' } },
+    };
+
+    const missing = hook(dir, ['antigravity', 'pre-push'], pushPayload, {});
+    fakeSimplChecks(dir);
+    const failing = hook(dir, ['antigravity', 'pre-push'], pushPayload, { FAKE_ANSWER: JSON.stringify(held), FAKE_EXIT: '1' });
+
+    for (const res of [missing, failing]) {
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout), {});
+    }
+  });
+});

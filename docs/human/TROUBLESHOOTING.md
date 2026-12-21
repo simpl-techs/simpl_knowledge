@@ -4,7 +4,8 @@ Questa pagina parte dai sintomi più comuni. Prima di debuggare, ricorda la dist
 
 - **Claude Code** usa marketplace e plugin (installati da `team-bootstrap.sh`; SessionStart li aggiorna).
 - **Cursor** usa file `.mdc` in `~/.cursor/rules/` e hook in `~/.cursor/hooks.json`.
-- **Codex** usa skill in `~/.agents/skills` e `~/.codex/skills` (symlink) e il blocco gestito in `~/.codex/AGENTS.md`.
+- **Codex** usa skill in `~/.agents/skills` e `~/.codex/skills` (symlink), il blocco gestito in `~/.codex/AGENTS.md` e `~/.codex/hooks.json`.
+- **Antigravity** usa il plugin gestito in `~/.gemini/config/plugins/simpl-knowledge/` (`rules/AGENTS.md`, `hooks.json`, `scripts/adapter.js`, `catalog.md`, `skills/` copiati dalla cache).
 - Tutti leggono dalla cache locale `~/.simpl_knowledge/cache`.
 
 | Sintomo | Cosa controllare |
@@ -16,6 +17,7 @@ Questa pagina parte dai sintomi più comuni. Prima di debuggare, ricorda la dist
 | Cursor: regole ferme da giorni | Hook globale: `~/.cursor/hooks.json` deve avere `hooks.sessionStart` come **array** con `session-refresh` (eventi fuori da `hooks` sono ignorati). Forza: `SIMPL_KNOWLEDGE_FORCE_REFRESH=1` o `bash scripts/doctor.sh` / `team-bootstrap.sh`. Cache git: `~/.simpl_knowledge/cache`. Solo **`simpl-*.mdc`** sono gestiti dall’org. |
 | Codex non cita gli skill org | `ls ~/.agents/skills` e `ls ~/.codex/skills` devono mostrare i symlink alla cache e `~/.codex/AGENTS.md` il blocco `simpl_knowledge:start`. Se manca: `bash scripts/team-bootstrap.sh` (serve Node). Dettagli errori: `~/.simpl_knowledge/refresh.log`. |
 | Codex: skill che punta a nulla | Symlink rotto dopo una rinomina upstream: il prossimo `session-refresh` lo rimuove e rilinca; per forzare subito `SIMPL_CODEX_FORCE=1 node ~/.simpl_knowledge/cache/scripts/shared-hooks/sync-codex-knowledge.js`. |
+| Antigravity non applica `candor` o non esegue gli hook | Verifica `~/.gemini/config/plugins/simpl-knowledge/` (`plugin.json`, `rules/AGENTS.md`, `hooks.json`, `scripts/adapter.js`, `skills/`) con `bash scripts/doctor.sh`. Per forzare subito: `SIMPL_ANTIGRAVITY_FORCE=1 node ~/.simpl_knowledge/cache/scripts/shared-hooks/sync-antigravity-knowledge.js`. Log errori: `~/.simpl_knowledge/refresh.log`. |
 | Lo SKILL.md della libreria non arriva su `simpl_knowledge` `main` | Guarda il run di `sync-skill-to-marketplace` nel repo libreria: rosso = niente pubblicato (validazione fallita o push rifiutato 5 volte). Rilancialo con *Run workflow*. Secret **`SIMPL_KNOWLEDGE_PAT`** presente sul repo? Permessi su `simpl-techs/simpl_knowledge`? Il workflow fa checkout di `simpl-techs/simpl_knowledge` — il nome org nel YAML deve combaciare col remoto. |
 | Instinct locali vuoti | Solo i tre **instinct owner** (`config/simpl.json`) possono popolare righe via `/extract-instincts` (serve `gh auth login` e path al transcript). Gli altri dev consumano `team-instincts/instincts.jsonl` dopo merge. Store locale: `~/.claude/simpl-memory/<repo>/`. |
 
@@ -31,6 +33,9 @@ ls ~/.cursor/rules/simpl-*.mdc 2>/dev/null | wc -l
 # Codex: skill linkati e istruzioni presenti?
 ls ~/.agents/skills ~/.codex/skills 2>/dev/null | wc -l
 grep -c simpl_knowledge ~/.codex/AGENTS.md 2>/dev/null || echo "blocco AGENTS.md assente"
+
+# Antigravity: plugin gestito presente?
+ls ~/.gemini/config/plugins/simpl-knowledge/skills 2>/dev/null | wc -l
 
 # Claude Code installato?
 command -v claude >/dev/null && claude --version || echo "Claude Code non in PATH"
