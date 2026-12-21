@@ -434,15 +434,19 @@ const antigravity = {
       ) {
         return [];
       }
-      const req = { hook_event_name: 'Stop', stop_hook_active: false, cwd: root, session_id: payload.conversationId };
       const started = antigravitySessionStart(payload);
-      if (started) {
-        req._session_started_at = started;
-        if (typeof scratch === 'function') {
-          const transcript = path.join(scratch(), 'transcript.jsonl');
-          fs.writeFileSync(transcript, `${JSON.stringify({ timestamp: started })}\n`);
-          req.transcript_path = transcript;
-        }
+      if (!started) return [];
+      const req = {
+        hook_event_name: 'Stop',
+        stop_hook_active: false,
+        cwd: root,
+        session_id: payload.conversationId,
+        _session_started_at: started,
+      };
+      if (typeof scratch === 'function') {
+        const transcript = path.join(scratch(), 'transcript.jsonl');
+        fs.writeFileSync(transcript, `${JSON.stringify({ timestamp: started })}\n`);
+        req.transcript_path = transcript;
       }
       return [req];
     },

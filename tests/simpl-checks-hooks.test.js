@@ -296,12 +296,14 @@ describe('simpl-checks from Antigravity', () => {
 
     const continued = requests('antigravity', 'stop', { ...stopPayload, continuationActive: true }, {});
     const waitingBg = requests('antigravity', 'stop', { ...stopPayload, fullyIdle: false }, {});
+    const missingTranscript = requests('antigravity', 'stop', { ...stopPayload, transcriptPath: '' }, {});
     const errored = requests('antigravity', 'stop', { ...stopPayload, terminationReason: 'ERROR' }, {});
     const heldStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: JSON.stringify(cards('Run tests.')) });
     const cleanStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: '' });
 
     assert.deepEqual(continued, []);
     assert.deepEqual(waitingBg, []);
+    assert.deepEqual(missingTranscript, []);
     assert.deepEqual(errored, []);
     assert.equal(heldStop.status, 0, heldStop.stderr);
     assert.deepEqual(JSON.parse(heldStop.stdout), { decision: 'continue', reason: `${NOTICE}\n\nRun tests.` });
