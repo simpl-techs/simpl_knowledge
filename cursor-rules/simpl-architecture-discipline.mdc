@@ -17,7 +17,7 @@ This skill is **always-on**. It covers where code lives and how it composes. The
 ## Packages and layers
 
 - **Single source of truth per concept.** Each model, repository or service has exactly one canonical home. No second copy in another package and no mirror of the same row shape; delete duplicate models.
-- **Layered packaging by abstraction level.** Generic database/ORM primitives, shared domain logic and concrete consumer applications live in separate packages that never blur. Dependencies form a strict acyclic graph, primitives → shared domain → consumers, with no back-edges.
+- **Layered packaging by abstraction level.** Generic database/ORM primitives, shared domain logic and concrete consumer applications live in separate packages that never blur. Dependencies form a strict acyclic graph, primitives → shared domain → consumers, with no back-edges. `simpl-checks plan` shows where a new module sits, before you write it.
 - **Repositories live at the layer that owns the table:** the shared domain package, not duplicated in each consumer. A repository binds to one table; a cross-table aggregator (anything that joins or composes more than one table) is a service, not a repository.
 - **Services live where their consumer is, unless reusable.** Single-consumer services stay local; anything used by two or more consumers is promoted to the shared layer. Consumers never import each other as libraries: code two consumers need goes in the shared layer.
 - **Ports (plugin pattern) for inverted dependencies.** When shared code needs infrastructure a consumer owns (LLMs, HTTP clients, schedulers), the shared layer exposes a `Protocol`/interface and the consumer injects the concrete implementation, so the shared layer never takes on the dependency.
@@ -68,6 +68,7 @@ simpl_core is made of components. A component is a top-level package, `simpl_cor
 - **HTTP/RPC handlers are thin:** authenticate, parse, delegate to a domain service, return. No business logic in handlers: one that calls more than one repository, runs an LLM or branches on domain rules holds logic that belongs in a service.
 - **An endpoint exposes a command or a query, not both.** One that reads, then writes conditionally, is two endpoints in disguise.
 - **Shared schemas/DTOs live in the shared layer;** endpoint-only request/response shapes can live with the endpoint. DTO coherence rules: `data-flow-discipline`.
+- **Before adding a public name, check for one that already exists:** `simpl-checks plan` compares the names of the plan's new modules, and once there is code, `ready` and `plan --from-diff` compare every public name the change defines.
 
 ## Versioning
 

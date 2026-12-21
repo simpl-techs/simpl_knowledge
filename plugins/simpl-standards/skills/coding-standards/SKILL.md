@@ -50,7 +50,7 @@ They apply to every piece of code at simpl and sit above style and any single de
 | Secrets, `.env`, Doppler, Cloud Run / Vercel / Prefect env | `doppler` |
 | Where to run or deploy, GPUs/HPC, picking an LLM or a Google Cloud product, "is it covered by credits" | `cloud-resources` |
 | Branches, commits, PRs | `git-workflow` |
-| Before every push to a PR, opening one or marking it ready; reading CI's verdict on a PR and its `next` | `change-loop` |
+| Before writing code that adds a module, removes a name others import, migrates a table or spans repositories (a plan block, `simpl-checks plan`); before every push to a PR, opening one or marking it ready; reading CI's verdict on a PR and its `next` | `change-loop` |
 
 ## Agent model policies (internal routing)
 
