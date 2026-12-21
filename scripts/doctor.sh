@@ -125,6 +125,11 @@ if (antigravity) section('Antigravity plugin + rules + hooks', () => {
   const pluginDir = path.join(home, '.gemini/config/plugins/simpl-knowledge');
   const manifest = json(path.join(pluginDir, 'plugin.json'));
   check(manifest.name === 'simpl-knowledge', 'plugin.json manifest present');
+  const agyConfigPath = path.join(home, '.gemini/config/config.json');
+  const agyConfig = exists(agyConfigPath) ? json(agyConfigPath) : {};
+  const enabledPref = agyConfig?.plugins?.['simpl-knowledge']?.enabled;
+  const pluginEnabled = enabledPref !== false && !(manifest.disabled === true && enabledPref !== true);
+  check(pluginEnabled, 'Antigravity plugin enabled (re-enable simpl-knowledge in Antigravity Customizations / Plugins)');
   const rulesText = fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8');
   const rulesBytes = Buffer.byteLength(rulesText, 'utf8');
   check(rulesBytes > 0 && rulesBytes <= 24000, `rules/AGENTS.md within 24 KB limit (${rulesBytes} B)`);

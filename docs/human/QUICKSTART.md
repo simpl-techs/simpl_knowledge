@@ -72,7 +72,7 @@ Registra anche in `~/.codex/hooks.json` i tre hook di `simpl-checks` (dopo `appl
 
 ## Passo 2c — Antigravity (già fatto dallo script)
 
-`team-bootstrap.sh` crea un plugin gestito in `~/.gemini/config/plugins/simpl-knowledge/` (senza toccare i file personali di `~/.gemini/config/`): include `rules/AGENTS.md` (always-on da `always-on.json` + regola `Model keys` da `doppler`), i symlink a tutti gli skill org e `*-context`, e `hooks.json` (`SessionStart` → `session-refresh` + `load-instincts`, più gli hook `simpl-checks` via `simpl-checks.js antigravity`).
+`team-bootstrap.sh` crea un plugin gestito in `~/.gemini/config/plugins/simpl-knowledge/` (solo Google Antigravity, separato da Gemini CLI standalone, senza toccare i file personali di `~/.gemini/config/`): include `rules/AGENTS.md` (always-on da `always-on.json` + regola `Model keys` da `doppler`), `catalog.md`, copie reali di tutti gli skill org e `*-context`, e `hooks.json` (`SessionStart` → `session-refresh` + `load-instincts`, più gli hook `simpl-checks` via `simpl-checks.js antigravity`).
 
 ## Passo 3 — Verifica
 

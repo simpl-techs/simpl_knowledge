@@ -556,7 +556,7 @@ function runSyncSteps(steps) {
 /**
  * Synchronous refresh path used when we need to emit session context.
  */
-function refreshSync({ cwd, needMdc, emit }) {
+function refreshSync({ cwd, needMdc, emit, syncCursorInternal = needMdc }) {
   const result = ensureCacheFresh(cwd);
   const steps = [
     ['shared-hooks', () => selfUpdateSharedHooks(result.cacheDir)],
@@ -575,7 +575,7 @@ function refreshSync({ cwd, needMdc, emit }) {
     result.error = result.error ? `${result.error}; ${joined}` : joined;
     writeState({ last_refresh_ok: false, last_error: result.error });
   }
-  if (cwd) runSyncCursorInternal(cwd);
+  if (cwd && syncCursorInternal) runSyncCursorInternal(cwd);
   const message = buildContextMessage({
     sha: result.sha,
     error: result.error,
@@ -607,7 +607,7 @@ function runWorker(job) {
     if (errors.length) {
       writeState({ last_refresh_ok: false, last_error: errors.join('; ') });
     }
-    if (cwd) runSyncCursorInternal(cwd);
+    if (cwd && needMdc) runSyncCursorInternal(cwd);
     if (cwd && !skipRepoCheck) {
       runRepoContextCheck(cwd, '--from-refresh-worker');
     }
@@ -681,6 +681,7 @@ async function main() {
         cwd,
         needMdc: fs.existsSync(path.join(home(), '.cursor', 'rules')),
         emit: null,
+        syncCursorInternal: false,
       });
       runRepoContextCheck(cwd, '--from-refresh-worker');
       const message = appendDriftNotice(
@@ -730,7 +731,7 @@ async function main() {
     }
 
     if (fromAntigravity) {
-      const result = refreshSync({ cwd, needMdc, emit: null });
+      const result = refreshSync({ cwd, needMdc, emit: null, syncCursorInternal: false });
       if (cwd) runRepoContextCheck(cwd, '--from-refresh-worker');
       const message = appendDriftNotice(
         cwd,

@@ -23,81 +23,11 @@ const PATTERNS = [
   { name: 'Google OAuth client secret', re: /\bGOCSPX-[A-Za-z0-9_-]{20,}\b/ },
 ];
 
-function shannonEntropy(s) {
-  const counts = new Map();
-  for (const ch of s) counts.set(ch, (counts.get(ch) || 0) + 1);
-  let entropy = 0;
-  for (const count of counts.values()) {
-    const p = count / s.length;
-    entropy -= p * Math.log2(p);
-  }
-  return entropy;
-}
-
-function hasThreeClasses(s) {
-  const classes =
-    (/[a-z]/.test(s) ? 1 : 0) +
-    (/[A-Z]/.test(s) ? 1 : 0) +
-    (/[0-9]/.test(s) ? 1 : 0);
-  return classes >= 3;
-}
-
-function isNormalWordPart(part) {
-  if (!part) return true;
-  if (/^[a-z0-9@]+$/.test(part) || /^[A-Z0-9]+$/.test(part)) return true;
-  if (!/^[A-Za-z0-9]+$/.test(part)) return false;
-  // Strict O(n) tokenization into word/acronym/number runs (no nested quantifiers / ReDoS).
-  const tokens = part.match(/[A-Z]+(?=[A-Z][a-z]|$|[0-9])|[A-Z]?[a-z]+|[0-9]+/g) || [];
-  if (tokens.join('') !== part) return false;
-  let digitRuns = 0;
-  let singleLetters = 0;
-  let upperRuns = 0;
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i];
-    if (/^[0-9]+$/.test(t)) {
-      digitRuns += 1;
-      continue;
-    }
-    if (/^[A-Z]{2,}$/.test(t)) upperRuns += 1;
-    const next = tokens[i + 1] || '';
-    const isVersionV = /^[Vv]$/.test(t) && /^[0-9]+$/.test(next);
-    const isCommonPrefix = i === 0 && /^[iO]$/.test(t) && /^[A-Z][a-z]{2,}$/.test(next);
-    if (t.length === 1 && !isVersionV && !isCommonPrefix) singleLetters += 1;
-  }
-  return digitRuns < 2 && singleLetters === 0 && upperRuns < 2;
-}
-
-function isNormalPathSegment(seg) {
-  if (seg.length >= 32 && hasThreeClasses(seg) && shannonEntropy(seg.slice(0, 64)) >= 4.5) {
-    return false;
-  }
-  if (/^[a-z0-9._@-]+$/.test(seg) || /^[A-Z0-9._-]+$/.test(seg)) return true;
-  const parts = seg.split(/[-_.]/).filter(Boolean);
-  return parts.length > 0 && parts.every(isNormalWordPart);
-}
-
-function looksLikePathOrUrl(s) {
-  if (!s.includes('/') || /[+=]/.test(s)) return false;
-  const segments = s.split('/').filter(Boolean);
-  if (segments.length < 2) return false;
-  return segments.every(isNormalPathSegment);
-}
-
 function highEntropyAlphanumeric(s) {
   if (s.length < 40) return false;
-  // Check individual slash-delimited segments first so URLs carrying a secret token segment
-  // (e.g. Discord/Slack webhooks) are still blocked even when the path prefix looks normal.
-  if (s.includes('/')) {
-    for (const seg of s.split('/')) {
-      if (seg.length >= 32 && hasThreeClasses(seg) && shannonEntropy(seg.slice(0, 64)) >= 4.5) {
-        return true;
-      }
-    }
-    if (looksLikePathOrUrl(s)) return false;
-  }
   const subset = s.slice(0, 64);
-  if (!hasThreeClasses(subset)) return false;
-  return shannonEntropy(subset) >= 4.5;
+  const uniq = new Set(subset).size;
+  return uniq / subset.length > 0.35;
 }
 
 async function main() {

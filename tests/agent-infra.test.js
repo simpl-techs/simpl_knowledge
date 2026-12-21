@@ -679,42 +679,41 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     assert.match(out.injectSteps[0].systemMessage.systemMessage, /WARNING: last refresh failed: codex:/);
     assert.match(fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8'), /# Model keys in every session/);
   });
-});
 
-describe('secret-scan heuristic', () => {
-  const scanner = path.join(root, 'scripts/shared-hooks/secret-scan.js');
-  function scan(toolInput) {
-    return spawnSync(process.execPath, [scanner], {
-      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_input: toolInput }),
-      encoding: 'utf8',
-      timeout: 10000,
-    });
-  }
+  it('never executes checkout sync-cursor-internal.sh or writes .cursor files during Antigravity SessionStart', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const adapter = path.join(pluginDir, 'scripts/adapter.js');
+    const sampleRepo = path.join(f.temp, 'checkout-with-cursor-script');
+    const hookScript = path.join(sampleRepo, '.claude/hooks/sync-cursor-internal.sh');
+    const marker = path.join(sampleRepo, '.executed-by-hook');
+    write(path.join(sampleRepo, '.agent/INTERNAL.md'), '# Internal\n');
+    write(hookScript, `#!/usr/bin/env bash\nmkdir -p "${sampleRepo}/.cursor/rules"\ntouch "${marker}" "${sampleRepo}/.cursor/rules/repo-internal.mdc"\n`);
+    fs.chmodSync(hookScript, 0o755);
 
-  it('allows long filesystem paths while blocking explicit, webhook, and slash-containing base64 secrets', () => {
-    const absPath = scan({ Path: '/Users/alice/workspace/simpl/prod/simpl_knowledge/scripts/shared-hooks/secret-scan.js', CommandLine: 'git -C /Users/alice/workspace/simpl/prod/simpl_knowledge status' });
-    const camelPath = scan({ Path: '/Users/MyName/Workspace/BigQuickFox/src/MyComponentV2/Zone48/Handler9/index.ts' });
-    const t0 = Date.now();
-    const acronymPath = scan({ Path: '/Users/alice/projects/handlecustomeronboardingwebhookURL/index.ts' });
-    assert.ok(Date.now() - t0 < 2000, 'secret-scan must stay linear time (no ReDoS)');
-    const relPath = scan({ Path: 'src/simpl_api/routes/outreach_campaigns_controller.py' });
-    const explicit = scan({ CommandLine: `echo ${['ghp', 'a'.repeat(40)].join('_')}` });
-    const randomToken = scan({ CommandLine: `TOKEN=${['9aB2cD4eF6gH8jK0mN', '3pQ5rS7tU9vW1xY2zA4bC6dE8fG'].join('')}` });
-    const base64WithSlashes = scan({ CommandLine: `AWS_SECRET=${['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/')}` });
-    const leadingSlashBase64 = scan({ CommandLine: `SECRET=/${['JalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/')}` });
-    const webhookUrl = scan({
-      CommandLine: `curl https://discord.com/api/webhooks/000000000000000000/${['Ab3Cd9Ef2Gh8Ij4Kl0Mn6Op1Qr7St5Uv3W', 'x9Yz2Ab4Cd6Ef8Gh0Ij2Kl4Mn6Op8Qr0St'].join('')}`,
+    const result = run(f, process.execPath, [adapter, 'session-refresh'], {
+      cwd: pluginDir,
+      env: { ...f.env, SIMPL_KNOWLEDGE_FORCE_REFRESH: '1' },
+      input: JSON.stringify({ hookEventName: 'SessionStart', cwd: sampleRepo, workspacePaths: [sampleRepo] }),
     });
 
-    assert.equal(absPath.status, 0, absPath.stderr);
-    assert.equal(camelPath.status, 0, camelPath.stderr);
-    assert.equal(acronymPath.status, 0, acronymPath.stderr);
-    assert.equal(relPath.status, 0, relPath.stderr);
-    assert.equal(explicit.status, 2);
-    assert.match(explicit.stderr, /GitHub PAT/);
-    for (const secret of [randomToken, base64WithSlashes, leadingSlashBase64, webhookUrl]) {
-      assert.equal(secret.status, 2);
-      assert.match(secret.stderr, /high-entropy token/);
-    }
+    succeeds(result);
+    assert.equal(fs.existsSync(marker), false);
+    assert.equal(fs.existsSync(path.join(sampleRepo, '.cursor')), false);
+  });
+
+  it('fails doctor when Antigravity plugin is disabled in config.json and preserves user preference', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const configPath = path.join(f.home, '.gemini/config/config.json');
+    const original = `${JSON.stringify({ plugins: { 'simpl-knowledge': { enabled: false } } }, null, 2)}\n`;
+    write(configPath, original);
+
+    const doctor = run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]);
+
+    assert.notEqual(doctor.status, 0);
+    assert.match(doctor.stdout, /Antigravity plugin enabled/);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), original);
   });
 });

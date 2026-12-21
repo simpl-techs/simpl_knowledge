@@ -16,7 +16,7 @@ description: Normalized hook payload across Cursor, Claude Code, Codex, and Anti
 
 | Script | Role |
 |--------|------|
-| `secret-scan.js` | Project-level Cursor (`beforeShellExecution`, `afterFileEdit`, `beforeSubmitPrompt`) → block obvious secrets (exit 2). Uses explicit token regexes plus Shannon entropy + mixed-class check (ignoring slash-delimited filesystem paths). |
+| `secret-scan.js` | `beforeShellExecution`, `afterFileEdit`, `beforeSubmitPrompt` → block obvious secrets (exit 2). |
 | `session-refresh.js` | `sessionStart` / `SessionStart` (`--claude-session-hook`, `--codex-session-hook`, `--antigravity-session-hook`) → fetch + `reset --hard` of simpl_knowledge cache, sync org `simpl-*.mdc`, refresh `~/.cursor/hooks/shared-hooks/*.js` + `adapter.js` from cache, sync Codex skills/hooks and Antigravity plugin, write `~/.simpl_knowledge/state.json`, emit harness context (`additional_context` / `additionalContext` / `injectSteps`) with sha or failure warning. |
 | `plugin-refresh.js` | Claude `simpl-standards` SessionStart → heal marketplace clone; `claude plugin update` when installed versions lag. |
 | `sync-codex-knowledge.js` | Called by `session-refresh.js` (and the bootstrap scripts) → symlink cache skills into `~/.agents/skills` + `~/.codex/skills`, upsert the managed block in `~/.codex/AGENTS.md` and hooks in `~/.codex/hooks.json`. Skipped when no Codex install is detected (`SIMPL_CODEX_FORCE=1` overrides). |

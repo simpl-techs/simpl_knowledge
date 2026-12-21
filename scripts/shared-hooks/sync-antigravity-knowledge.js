@@ -174,13 +174,15 @@ function buildRulesAgentsMd(cacheDir, pluginDir = pluginRoot()) {
     ? path.join(pluginDir, 'catalog.md')
     : path.join(cacheDir, 'catalog.md');
   const catalogLine = `Internal library catalog: \`${catalogPath}\` — read it before writing new integration code.`;
+  const largeSkillNote =
+    'Large library skills (e.g. `simpl_core`, `simpl_api`) exceed one `read_file` chunk (800 lines / 46 KB); use `StartLine`/`ByteOffset` or search within the skill file when you need sections further down.';
 
   const content =
     [
       '<!-- Managed by simpl_knowledge — do not edit; regenerated on session refresh. -->',
       ...bodies,
       modelKeys,
-      `${coding}\n\n${catalogLine}`,
+      `${coding}\n\n${catalogLine}\n${largeSkillNote}`,
     ].join('\n\n') + '\n';
 
   if (Buffer.byteLength(content, 'utf8') > MAX_RULE_BYTES) {

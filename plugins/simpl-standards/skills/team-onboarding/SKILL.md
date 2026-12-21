@@ -86,7 +86,7 @@ Example after the agent matches a task to a catalog entry:
 /plugin install <other-lib>-context@simpl
 ```
 
-In Codex and Antigravity there is nothing extra to install: every `*-context` skill in the cache is already symlinked and loaded only when its description matches the task.
+In Codex (symlinks) and Antigravity (copied skill trees inside `~/.gemini/config/plugins/simpl-knowledge/skills/`) there is nothing extra to install: every `*-context` skill in the cache is already exposed and loaded only when its description matches the task. (Standalone Gemini CLI is separate and not configured by the Antigravity plugin.)
 
 If they mention a library that doesn't exist in the marketplace yet, that's a signal: the library owner should use the `repo-context-bootstrap` skill or `/bootstrap-repo-context` (or `bash ~/.simpl_knowledge/cache/library-repo-template/scripts/bootstrap.sh <name>`) to scaffold and publish it.
 

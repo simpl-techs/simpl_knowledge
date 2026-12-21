@@ -46,10 +46,11 @@ bash scripts/team-bootstrap.sh
 
 ## Antigravity
 
+- **Scope**: targets Google Antigravity (`~/.gemini/config/plugins/simpl-knowledge/`). Standalone Gemini CLI (`gemini` / `~/.gemini/extensions/`) is separate and not installed by this flow.
 - **Managed plugin**: `sync-antigravity-knowledge.js` (run by `team-bootstrap.sh` and every `session-refresh`) writes `~/.gemini/config/plugins/simpl-knowledge/` from the shared cache, leaving personal `~/.gemini/config/` files untouched.
 - **Always-on rules**: `rules/AGENTS.md` (plain markdown, always active while the plugin is enabled) mirrors `always-on-context.js` from the same sources — `every_session` bodies (`candor`), `# Model keys in every session` from `doppler/SKILL.md`, the `coding_start` / `coding_on_demand` router from `always-on.json`, and a pointer to `catalog.md`.
 - **Skills**: every `plugins/*/skills/<name>` in the cache is materialized as real files under `~/.gemini/config/plugins/simpl-knowledge/skills/` (no escaping symlinks, which Antigravity's `read_file` boundary blocks), so org standards and all `<lib>-context` skills load progressively without extra installs.
-- **Hooks**: plugin-root `hooks.json` registers `SessionStart` (`./scripts/adapter.js session-refresh` + detached `simpl-checks/install.sh --if-stale`, and `load-instincts`) and `simpl-checks.js antigravity` (`PreToolUse` `pre-push`, `PostToolUse` `post-edit`/`post-bash` stashing into scratch + `PreInvocation` `flush-pending`, and `Stop` using `created_at` from `transcriptPath`). Diagnose with `bash scripts/doctor.sh`.
+- **Hooks**: plugin-root `hooks.json` registers `SessionStart` (`./scripts/adapter.js session-refresh` — which refreshes the cache, plugin, and Lanes in the background — and `load-instincts`) and `simpl-checks.js antigravity` (`PreToolUse` `pre-push`, `PostToolUse` `post-edit`/`post-bash` stashing into scratch + `PreInvocation` `flush-pending`, and `Stop` using `created_at` from `transcriptPath`). Diagnose with `bash scripts/doctor.sh`.
 
 ## Update loop (library)
 
