@@ -7,8 +7,8 @@ description: The loop every code change goes through around its pull request at 
 
 ```text
 (plan ─►) code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─► verdict ─► next
-  ▲                                                                                       │
-  └─── change the plan or the code, as the checks, the reviewer or the verdict say ◄────┘
+  ▲                                                                                        │
+  └───── change the plan or the code, as the checks, the reviewer or the verdict say ◄─────┘
 ```
 
 The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
