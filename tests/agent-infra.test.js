@@ -681,7 +681,8 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
   });
 
   it('never executes checkout sync-cursor-internal.sh or writes .cursor files during Antigravity SessionStart', () => {
-    const f = fixture(['antigravity']);
+    // Include Cursor so ~/.cursor/rules exists (needMdc === true) and syncCursorInternal: false is exercised.
+    const f = fixture(['cursor', 'antigravity']);
     succeeds(bootstrap(f));
     const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
     const adapter = path.join(pluginDir, 'scripts/adapter.js');
@@ -699,6 +700,7 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     });
 
     succeeds(result);
+    assert.ok(fs.existsSync(path.join(f.home, '.cursor/rules')));
     assert.equal(fs.existsSync(marker), false);
     assert.equal(fs.existsSync(path.join(sampleRepo, '.cursor')), false);
   });

@@ -61,6 +61,8 @@ function readStdin() {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (typeof process.stdin.pause === 'function') process.stdin.pause();
+      if (typeof process.stdin.destroy === 'function') process.stdin.destroy();
       resolve(val);
     };
     const timer = setTimeout(() => finish(null), 1500);
