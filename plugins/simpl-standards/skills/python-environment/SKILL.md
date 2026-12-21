@@ -144,7 +144,7 @@ The agent does not silently mutate `pyproject.toml`, `poetry.lock`, or the insta
 
 #### Carve-out: moving what the lock file already has
 
-`poetry update --lock <packages>` with the packages a rule names needs no approval: the library fixes `simpl-checks alerts` prints (`change-loop`, *Library alerts*) and a `simpl-*` pin your change needs (`change-loop`, *Before every push*). It adds no package and installs nothing (`--lock` writes `poetry.lock` alone), and the pull request shows it. Say it in your report. Anything that changes `pyproject.toml` still asks first.
+`poetry update --lock <packages>` with the packages a rule names needs no approval: the library fixes `simpl-checks alerts` prints (`change-loop`, *Library alerts*) and a `simpl-*` pin your change needs (`change-loop`, *Before every push*). It installs nothing (`--lock` writes `poetry.lock` alone), and the pull request shows it. Say it in your report. Two things still ask first: a package the lock never had, which a newer release can bring in (`change-loop`, *Library alerts*, says what to do then), and anything that changes `pyproject.toml`.
 
 #### Carve-out: throwaway sandbox env
 
