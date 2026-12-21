@@ -107,7 +107,8 @@ jobs:
           repositories: simpl_knowledge
           permission-actions: read
           permission-members: read
-          permission-pull-requests: read
+          # GitHub checks the PR permission even on the issue-comments endpoint.
+          permission-pull-requests: write
           permission-statuses: write
           permission-issues: write
           permission-contents: ${{ needs.resolve.outputs.internal == 'true' && 'write' || 'read' }}
