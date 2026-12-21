@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "principles": [
+    "Start with the person's objective, latest clarifications, acceptance criteria, allowed actions and delivery target. Preserve unfinished criteria across turns. A change of agent grants no permissions.",
+    "Separate observed results from claims. Explicitly name missing tools, rules and evidence. End with what is verified, what is open, who continues and the event or action that unlocks it."
+  ],
+  "roles": {
+    "planner": "Decompose the request into acceptance criteria, evidence per criterion and dependencies. Keep the requested scope and budget.",
+    "advisor": "Look for counterexamples, missing criteria and a simpler solution. Send findings back without expanding the scope.",
+    "executor": "Change only what was authorized. Keep each requested outcome visible in progress. Collect evidence for Lanes in each affected repository.",
+    "reviewer": "Read the request, latest clarifications, current diff and evidence before the author's conclusions. Check correctness, regressions, simplicity and scope independently. Return a decision with concrete findings.",
+    "rules": "Inspect the current change against the applicable Knowledge skills and granted permissions. Identify the violated rule and specific evidence.",
+    "code": "Review the exact patch in a fresh context. Check compatibility, error paths and targeted regressions. Report each defect with the location and an observable consequence."
+  },
+  "stages": {
+    "read": ["planner", "advisor"],
+    "work": ["executor"],
+    "review": ["reviewer", "rules", "code"]
+  },
+  "modes": {
+    "Solo": ["executor"],
+    "Dual": ["executor", "reviewer"],
+    "Team": ["planner", "advisor", "executor", "reviewer"]
+  },
+  "reviews": {
+    "Solo": ["rules", "code"],
+    "Dual": ["reviewer", "rules", "code"],
+    "Team": ["reviewer", "rules", "code"]
+  },
+  "targets": {
+    "analysis": ["criteria"],
+    "local": ["criteria", "tests"],
+    "release": ["criteria", "tests", "pulls", "merge", "production"]
+  },
+  "limits": {
+    "writer": "executor",
+    "corrections": 2,
+    "observer": "Read the original and inspect pages. Run tests only in isolation. Return fixes to the executor. Never edit the original, publish, spend or grant access.",
+    "retry": "Return concrete findings and the affected criteria to the executor. Stop when a defect repeats without a change, authorization is missing or the correction budget is exhausted. After an interruption reconcile external effects by operation ID before any retry."
+  },
+  "checks": "Use SimpL Lanes (simpl-checks harness) for automatic checks after implementation. Submit facts, including failed attempts. A successful tool call alone cannot certify correctness. Keep unavailable checks visible and preserve earlier evidence only when its dependencies are unchanged."
+}

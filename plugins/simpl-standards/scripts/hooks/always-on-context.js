@@ -50,7 +50,8 @@ const coding = [
   '',
   `When the task writes, changes or reviews code, tests, git history or infrastructure, open these skills before you start (Skill tool): ${names(lists.coding_start)}.`,
   `Open the others before you act in their area (their descriptions and the routing table in \`coding-standards\` say when): ${names(lists.coding_on_demand)}.`,
-  'Skip all of them for writing, design, research or chat.',
+  'For a work mode, implementation or review, read change-loop/harness.json in the simpl-standards skills. Use its assigned role and delivery target even after resuming.',
+  'Skip coding procedures for writing, design, research or chat.',
 ].join('\n');
 
 process.stdout.write(

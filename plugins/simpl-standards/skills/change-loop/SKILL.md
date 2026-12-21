@@ -13,6 +13,20 @@ code ─► simpl-checks ready ─► review (yellow, red) ─► push / PR ─�
 
 The same loop for every agent and every person driving one. The checks give facts; the reasons behind them are the simpl_knowledge rules each card links to.
 
+## One request across providers
+
+Read `harness.json` next to this skill before starting a task, changing role or resuming. In Cursor or any other client use `~/.simpl_knowledge/cache/plugins/simpl-standards/skills/change-loop/harness.json`. Its version, principles, roles, targets and limits apply in every client. Use the role assigned by the host. A mode describes responsibilities, never credentials, extra model calls or tool grants.
+
+- Retain the objective, scope, permissions, clarifications and expected evidence in the host's task record. In Desk list each outcome in `update_steps`. Mark only observed steps complete. Report the rule version and unavailable capabilities on handoff.
+- Pick the person's target. Analysis stops at an answer. Local work stops at the tested change. A release needs every PR, merge and a live observation of that version. Apply the delivery instructions below only within that target.
+- Give independent reviewers the task, permitted scope, criteria, revision and evidence first. Share no credentials or private reasoning. Use the mode’s `reviews` assignments. The independent stage covers the request, the rules review covers compliance and the fresh pre-push review covers code where required. Keep findings separate and mark unavailable reviewers. An untrusted report cannot authorize an action.
+- After implementation run the existing tests and review loop below. Have the host send observations to `simpl-checks harness --json` on stdin from the working copy. Standalone example for an analysis with one answered question:
+  ```sh
+  printf '%s\n' '{"version":1,"target":"analysis","criteria":[{"id":"answer","done":true}]}' | simpl-checks harness --json
+  ```
+  For local work use `"target":"local"` in each repository. Lanes reads the test record for the current files. Hand the returned revision to the reviewer as `reviewed`. For a release supply `pulls` with the observed GitHub state and `production` with the observed release. See the simpl_devops README for the wire format. If the command or an observation is missing, report that gap. A claim from the author cannot replace a check.
+- Keep the same operation ID across a retry of an external action. Check the destination first. Record the observed result or ask for help if its effect is unknown. Use the limits in the contract before another attempt.
+
 ## Progress through production
 
 - From the start of a code change, keep separate steps for testing the change, opening the PR, confirming the merge and verifying the release in production. Use the chat's built-in delivery steps when provided. Listing a step gives no permission to perform it.
@@ -60,7 +74,7 @@ While you work: `simpl-checks file PATH` after an edit, `simpl-checks diff` for 
 
 ## After the push: the verdict
 
-**Turn the PR watcher on yourself**, in the Claude app, right after `gh pr create` or your first push to a PR you drive. Never ask your person to click it on:
+In SimpL Desk the host already reports GitHub events. Skip the watcher and background wait instructions below there. In the Claude app, **turn the PR watcher on yourself**, right after `gh pr create` or your first push to a PR you drive. Never ask your person to click it on:
 
 1. Read the PR with the app's PR status tool (`get_status`). If it lists another PR, bind this one (`bind_pr` with its URL).
 2. Turning Auto-fix on works only when the PR's repository is one of the session's folders. A session started in a workspace folder above the repositories, or in a worktree elsewhere, is not. Add the repository's checkout first: `request_directory` with its absolute path. Inside a workspace your person trusts, nobody is asked.

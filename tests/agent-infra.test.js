@@ -71,6 +71,9 @@ describe('team bootstrap', () => {
     assert.match(result.stdout, /doctor OK/);
     assert.equal(fs.existsSync(path.join(f.home, '.cursor')), false);
     assert.ok(fs.lstatSync(path.join(f.home, '.agents/skills/git-workflow')).isSymbolicLink());
+    succeeds(sync(f));
+    const instructions = fs.readFileSync(path.join(f.home, '.codex/AGENTS.md'), 'utf8');
+    assert.ok(instructions.includes('~/.agents/skills/change-loop/harness.json'));
   });
   it('leaves the filesystem untouched in dry-run mode', () => {
     const f = fixture();
