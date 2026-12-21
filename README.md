@@ -80,11 +80,13 @@ Il workflow [lanes](.github/workflows/lanes.yml) usa un runner GitHub per esegui
 
 Il job usa l’ambiente `lanes`, limitato a `main`. Un token di sola lettura scarica DevOps e un token separato opera su Knowledge. Il job legge la PR tramite API. La validazione del codice della PR rimane in `validate-agent-infra.yml`, senza le credenziali di Lanes.
 
-Il workflow [review](.github/workflows/review.yml) riattiva Lanes quando arriva o viene revocata una revisione. Se GitHub omette il numero della PR di un fork, il job di sola lettura cerca una sola PR aperta verso `main` con lo stesso repository, ramo e commit di origine.
+Il workflow [review](.github/workflows/review.yml) segnala l’apertura, la riapertura, i nuovi commit, il passaggio da bozza a pronta, le modifiche alle etichette e l’invio o la revoca di una revisione. Non scarica codice e ha i permessi disattivati. Al termine di `review` e di `Validate agent infra`, GitHub avvia Lanes su `main` tramite `workflow_run`. Rimane attiva la [protezione di GitHub per i repository pubblici](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+
+Se GitHub omette il numero della PR di un fork, il job di sola lettura cerca una sola PR aperta verso `main` con lo stesso repository, ramo e commit di origine. [GitHub sospende gli eventi `pull_request` in presenza di conflitti](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request). Risolverli prima di verificare l’avvio.
 
 Solo le PR interne verso `main` possono ricevere un token con permesso di merge. Per i fork, il verdetto di Lanes resta consultabile e il merge è manuale dopo la revisione. Rimuovere l’eventuale etichetta `simpl-merge` per evitare un tentativo di merge che GitHub rifiuterebbe.
 
-Dopo il merge di una modifica al workflow, rieseguire **Validate agent infra** su una PR aperta. Nel nuovo run di **lanes** verificare il job, l’artefatto `lanes-verdict` e il commento riferito all’ultimo commit della PR.
+Dopo il merge verificare su una nuova PR verso `main` che **review** attivi **lanes** e che **Validate agent infra** lo riattivi a fine test. Controllare separatamente l’artefatto `lanes-verdict` e il commento riferito all’ultimo commit della PR.
 
 `bash scripts/ci/validate-agent-infra.sh` validates hooks, matching plugin versions, and that no two skills map to the same `cursor-rules/*.mdc` (library syncs run it before pushing, so a stale skill copy blocks the sync instead of silently overwriting a rule).
 Use `VALIDATE_BASE_REF=main` to check release bumps against the PR base, including local pending edits.
