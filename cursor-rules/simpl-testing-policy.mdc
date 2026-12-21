@@ -50,6 +50,15 @@ def test_batch_events_flushes_at_limit():
 - Needing 5+ mocks to test one function means the function is doing too much.
 - A test that asserts the value it told a mock to return tests nothing: tautological assertions are pure cost.
 
+## Deterministic tests
+
+- Control time with the `clock` fixture where available or `simpl_core.testing.FakeClock`. Advance it to test deadlines.
+- Wait for a specific event or use `simpl_core.testing.wait_until` with an async check. A timeout bounds the wait. Avoid fixed sleeps and elapsed-time assertions.
+- When order is unspecified, compare sorted results or use a multiset to preserve duplicates. Parallel reads can finish in either order.
+- Assert query results. Reserve Postgres plan assertions for dedicated tests with controlled data and statistics.
+- Restore shared rows, schema and roles in fixture teardown. Run migration tests on a disposable database copy.
+- Use fixed IDs in text assertions and seed random input generators so failures reproduce.
+
 ## Test discipline (unit, integration and end-to-end)
 
 - A test that does not turn red on a business-logic change defends nothing. If it only fails when its own scaffolding changes, delete it.
