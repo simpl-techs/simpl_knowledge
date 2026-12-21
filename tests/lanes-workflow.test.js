@@ -9,14 +9,17 @@ function workflow(file) {
 }
 
 describe('Lanes in the public Knowledge repository', () => {
-  it('runs the DevOps package for the PR and its validation, without a private workflow call', () => {
+  it('runs privileged Lanes only after the PR signal or validation finishes', () => {
     const lanes = workflow('lanes.yml');
     const validation = workflow('validate-agent-infra.yml');
 
     const validationName = validation.match(/^name: (.+)$/m)[1];
+    const signalName = workflow('review.yml').match(/^name: (.+)$/m)[1];
 
-    assert.match(lanes, /^  pull_request_target:$/m);
-    assert.ok(lanes.includes('workflows: [' + validationName + ', review]'));
+    assert.doesNotMatch(lanes, /pull_request_target|^  pull_request(?:_review)?:/m);
+    assert.match(lanes, /^on:\n  workflow_run:\n +workflows: .*\n +types: \[completed\]$/m);
+    assert.ok(lanes.includes(`workflows: [${validationName}, ${signalName}]`));
+    assert.match(validation, /^  pull_request:$/m);
     assert.match(lanes, /github\.event\.workflow_run\.event == 'pull_request'/);
     assert.match(lanes, /^    runs-on: ubuntu-latest$/m);
     assert.doesNotMatch(lanes, /uses: .*\.github\/workflows\/|secrets: inherit/);
@@ -25,12 +28,17 @@ describe('Lanes in the public Knowledge repository', () => {
     assert.match(lanes, /name: lanes-verdict/);
   });
 
-  it('wakes Lanes on approval or dismissal without credentials in the review job', () => {
+  it('signals PR changes, labels and reviews without secrets or PR code', () => {
     const review = workflow('review.yml');
-    assert.match(review, /^name: review$/m);
+
+    const actions = review.match(/^  pull_request:\n +branches: \[main\]\n +types: \[([^\]]+)\]/m);
+
+    assert.deepEqual(actions?.[1].split(/,\s*/).sort(), [
+      'labeled', 'opened', 'ready_for_review', 'reopened', 'synchronize', 'unlabeled',
+    ]);
     assert.match(review, /pull_request_review:\n +types: \[submitted, dismissed\]/);
     assert.match(review, /^permissions: \{\}$/m);
-    assert.doesNotMatch(review, /environment:|\$\{\{[^}]*secrets\b|uses:/);
+    assert.doesNotMatch(review, /pull_request_target|environment:|\$\{\{|uses:/);
     assert.match(workflow('lanes.yml'), /github\.event\.workflow_run\.event == 'pull_request_review'/);
   });
 
@@ -50,13 +58,22 @@ describe('Lanes in the public Knowledge repository', () => {
     assert.match(checkouts[0], /persist-credentials: false/);
     assert.equal(tokens.length, 2);
     assert.match(tokens[0], /id: source\b[\s\S]*repositories: simpl_devops\n +permission-contents: read\n/);
+    assert.doesNotMatch(tokens[0], /permission-.*: write/);
     assert.match(tokens[1], /id: knowledge\b[\s\S]*repositories: simpl_knowledge\n/);
     assert.ok(tokens[1].includes("permission-contents: ${{ needs.resolve.outputs.internal == 'true' && 'write' || 'read' }}"));
-    assert.match(tokens[1], /permission-pull-requests: read/);
     assert.match(tokens[1], /permission-statuses: write/);
-    assert.match(tokens[1], /permission-issues: write/);
-    assert.match(lanes, /LANES_TOKEN: \$\{\{ steps\.knowledge\.outputs\.token \}\}/);
     for (const step of steps) assert.doesNotMatch(step, /github\.event\b|github\.head_ref\b/);
+  });
+
+  it('lets the Knowledge app token create and edit the verdict on a PR', () => {
+    const steps = workflow('lanes.yml').split(/^      - /m);
+
+    const token = steps.find(step => step.includes('id: knowledge\n'));
+    const evaluate = steps.find(step => step.includes('python -I -m simpl_devops.lanes'));
+
+    assert.match(token, /^ +permission-pull-requests: write$/m);
+    assert.match(token, /^ +permission-issues: write$/m);
+    assert.match(evaluate, /LANES_TOKEN: \$\{\{ steps\.knowledge\.outputs\.token \}\}/);
   });
 });
 
@@ -92,9 +109,12 @@ describe('Lanes PR lookup', () => {
     return vm.runInNewContext('(async () => {\n' + script + '\n})()', { context, github, core });
   }
 
-  it('uses the PR named by GitHub without a lookup', async () => {
-    assert.equal(await resolve({ pull_request: pr }), '7');
-    assert.equal(await resolve({ workflow_run: { ...run, pull_requests: [pr] } }), '7');
+  it('uses the PR named by the workflow run without a lookup', async () => {
+    const payload = { workflow_run: { ...run, pull_requests: [pr] } };
+
+    const number = await resolve(payload);
+
+    assert.equal(number, '7');
   });
 
   it('recovers the exact fork PR for checks and reviews only while its head matches', async () => {
@@ -119,9 +139,9 @@ describe('Lanes PR lookup', () => {
     const external = { ...pr, labels: [{ name: 'simpl-merge' }] };
     for (const candidate of [internal, external, { number: 7 },
       { ...internal, base: { ...pr.base, ref: 'other' } }]) {
-      for (const payload of [{ pull_request: candidate }, { workflow_run: { ...run, pull_requests: [candidate] } }]) {
+      for (const event of ['pull_request', 'pull_request_review']) {
         const outputs = {};
-        await resolve(payload, undefined, outputs);
+        await resolve({ workflow_run: { ...run, event, pull_requests: [candidate] } }, undefined, outputs);
         assert.equal(outputs.internal === 'true', candidate === internal);
       }
     }
