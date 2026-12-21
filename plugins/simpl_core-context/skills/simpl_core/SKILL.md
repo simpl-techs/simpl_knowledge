@@ -10112,6 +10112,8 @@ positions=…, source=…, today=None)` writes those positions; it never commits
   `minimum_extension_version` (`"4.0.316"`). Admission picks the newest connected browser
   at that version or later; when the seat has only older ones it raises
   `code="extension_outdated"` (retryable: the seller updates Chrome).
+  `operation_unavailable(user_id, operation)` answers `operation_disabled` or
+  `extension_outdated` without running anything, `None` otherwise (no live browser included).
 - **Bytes.** A request template may name `body_source` (the extension reads the body
   from a SimpL URL) and `response_sink` (it posts the answer's bytes to one). Admission
   then adds `request_id` and a random `byte_token` to the request's inputs; the SimpL
@@ -10160,10 +10162,15 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
   above 5% LinkedIn 4xx in the last hour with at least 20 answers; more than 5 sends
   ending `UNCONFIRMED` in the last hour) to the Discord error channel, one fingerprint per
   rule (per operation for the first), so a changing count updates one alert.
-- **Where a walk starts.** From the later of the seat's own watermark and the extension's
-  `lastMessageSyncTime` (else 90 days back): the state row may have been created by a
-  send long before the inbox moved, and a seat the extension walked again since is past
-  the server's watermark. A finished walk copies its watermark to `lastMessageSyncTime`.
+- **Where a walk starts.** Until a seat has finished one since its inbox moved to the server
+  (`seat_executor.changed_at`), 30 days back (`FIRST_WALK_LOOKBACK`), or from the seat's
+  position when that is older (at first the extension's `lastMessageSyncTime`; none: 90 days
+  back): the extension moves past a conversation it could not save. What
+  SimpL holds is not read again; a message it lacked is saved and wakes its lead's walk
+  as any new message does, however old. After that, from the later of the seat's own
+  watermark and `lastMessageSyncTime` (the extension may have walked the seat again), or from
+  its own while a conversation is held. A finished walk copies its watermark to
+  `lastMessageSyncTime`.
 - **One thread.** `LinkedInThreadSync.sync_thread(seat, conversation, read_from_ms,
   known_until_ms, media_from_ms=0, with_states=False)`: reads the thread (the events
   read, or messaging GraphQL once LinkedIn answers the account's events read with a bare
@@ -10185,8 +10192,7 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
   watermark, `thread_read` (`events` or `graphql`), the conversations held below the
   watermark after a failed read of any kind (three walks, then moved past with an alert;
   the inbox is listed from the watermark, which stays below every held one), and the
-  seller's own ids read from `/me` once a day. A seat's first walk starts from the
-  extension's `lastMessageSyncTime`. Of `sales."user".linkedin_message_sync_state` the
+  seller's own ids read from `/me` once a day. Of `sales."user".linkedin_message_sync_state` the
   server writes `lastSyncAt` on every walk and, after a walk that ran to its end,
   `lastMessageSyncTime` = its watermark (never back), so a browser that walks anyway (an
   older one, or one whose poll could not read who runs the seat) starts from there.
@@ -10207,21 +10213,32 @@ Messages and invitations run by core through the seat's own browser, for the sea
 operation ships switched off (migration `20261211180100`); `20261218160000` enables them
 (revision 2 of each), and `20261218180000` makes `profile_top_card`, `linkedin_upload_status`
 and `linkedin_send_invitation` ask `accept: application/json` as the extension does (revision
-3). Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task` (20261211150000)
-and the unconfirmed rules (20261211160100) applied first.
+3). `20261222090000` makes the posts (`messaging_create_message`, `linkedin_send_invitation`,
+the two upload posts) need extension 4.0.320; apply it once the sends flow runs a core with
+`cannot_go`. Nothing posts until a seat is moved. Needs simpl_api's `pending_linkedin_task`
+(20261211150000) and the unconfirmed rules (20261211160100) applied first, and
+`journey_log_held_by_stop` (20261217100000).
 
 - **Entry point.** `run_sends_tick(db)`: every served seat, 10 at a time, 50 seconds in
   all; per seat it settles what reads saved, then runs at most one due task (the queue's
   rules: `sales_outreach.pending_linkedin_task(user, 'server')`). simpl_flow's
   `gcp_linkedin_sends` calls it once a minute.
+- **What is not claimed.** A message or an invitation that an Ask stop holds
+  (`journey_log_held_by_stop`, what simpl_sales asks before it hands the extension a task), or
+  whose operations cannot run for the seat (`LinkedInSender.cannot_go`: switched off, or a
+  browser older than they need), stays PENDING, due again in 15 minutes, and the task
+  behind it is looked at. So switching a send operation off holds its tasks and fails none.
+  An old browser raises the alert `linkedin_sends_wait_for_the_seats_browser`, one per seat.
 - **A message is posted once** (read, write, read). The profile card says whether the
-  lead is a connection; the thread is read and saved (on GraphQL, a full page of a thread
-  SimpL holds nothing of is taken as it is: the guard needs only the newest messages);
+  lead is a connection; the whole thread is read, as the extension reads it, and what SimpL
+  lacks is saved, so the guard sees a reply an earlier sync missed (the events read goes back
+  25 pages; GraphQL answers its newest page only, taken as it is even when SimpL holds nothing
+  of the thread);
   `linkedin_pre_send_guard` judges it as for the extension; the row is marked posted (`payload.send.posted_at`, attempt)
   before the post; `messaging_create_message` goes out once (never redispatched); the
   thread is read again. The outcome:
   - the post never reached a browser (its ledger row has no `dispatched_at`): the mark is
-    cleared, the task goes back to PENDING;
+    cleared, the task waits, as below;
   - the read finds it (the id LinkedIn answered, kept as `answered_message_id` for later
     reads too, else the seller's first message since the post with the same text, alone
     or followed by only its files' item lines such as `[File: deck.pdf]`): COMPLETED, with the usage, one `linkedin.message.sent`
@@ -10241,12 +10258,18 @@ and the unconfirmed rules (20261211160100) applied first.
   Files are uploaded first (bytes through SimpL's byte endpoint; LinkedIn's 201 with no
   body is the success), the first goes with the text, the others alone. A lead with no
   member id opens its card by its URL's slug, decoded.
-- **A task that keeps failing before anything left ends FAILED.** The queue hands the same
-  task out first on every tick, so each failure before a post (unreadable card, a post
-  that never reached a browser, an error before the mark, a file the seat cannot upload
-  because the upload operations are off or its browser is older than they need) is
-  counted on the row (`payload.server_send_failures`) and the third ends it FAILED with
-  its reason. The dispatch authority's "skip" is its own "later" and is not counted.
+- **A failure on the way to LinkedIn waits.** A post or an invitation that never reached a
+  browser, a read or an upload before it that timed out, met a gateway or browser error or
+  LinkedIn's 429 or 5xx, and a failure of SimpL's own database before it (not a broken
+  constraint), puts the task back in 15 minutes, then 30, 60..., and ends it
+  FAILED once two days have passed since the first: `plan_send_retry`
+  (`services.email.send_retry`, state in `payload.send_retry`), as the emails and the
+  extension's sends.
+- **A task that keeps failing by itself ends FAILED.** The queue hands the same task out first
+  on every tick, so any other failure before a post (an unreadable card, an answer that
+  cannot be parsed, LinkedIn's other 4xx on a read, an unexpected error) is counted on the row
+  (`payload.server_send_failures`) and the third ends it FAILED with its reason. The dispatch
+  authority's "skip" is its own "later" and is not counted.
 - **Event time.** The `linkedin.message.sent` event is dated at the post
   (`payload.send.posted_at`), not when a read confirms it, as simpl_api dates the usage
   and `executed_at`.
