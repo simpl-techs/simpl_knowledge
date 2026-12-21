@@ -2,7 +2,7 @@
 /**
  * session-refresh.js — SessionStart / sessionStart: refresh simpl_knowledge git cache,
  * sync org-managed Cursor rules (simpl-*.mdc), refresh the local shared-hooks copy,
- * sync Codex skills + AGENTS.md, run repo-local sync-cursor-internal.sh.
+ * sync Codex skills + AGENTS.md, check Lanes in the background and run repo-local sync-cursor-internal.sh.
  *
  * Invoked by:
  * - Cursor: node adapter.js session-refresh (stdin has _harness: cursor)
@@ -207,6 +207,8 @@ function ensureCacheFresh(cwd) {
       last_refresh_ok: true,
       last_error: null,
     });
+    // Lanes releases independently of Knowledge, including on an unchanged cache.
+    refreshLanes(cacheDir, sha);
     return { cacheDir, sha, changed, error: null };
   } catch (e) {
     error = e.message || String(e);
@@ -217,6 +219,30 @@ function ensureCacheFresh(cwd) {
       last_refresh_at: new Date().toISOString(),
     });
     return { cacheDir: cacheDir || resolveCacheDir() || defaultCacheDir(), sha: previousSha, changed: false, error };
+  }
+}
+
+/**
+ * Desk, Codex, Claude and Cursor all reach this refresh. Run the installer from
+ * the shared main commit, outside the user's project. The installer owns the
+ * per-machine lock and interval, also used by Claude's standalone hook.
+ */
+function refreshLanes(cacheDir, sha) {
+  try {
+    const read = (...args) => execFileSync('git', ['-C', cacheDir, ...args], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
+    });
+    const origin = read('config', '--get', 'remote.origin.url').trim();
+    if (!/^(?:https:\/\/github\.com\/|git@github\.com:)simpl-techs\/simpl_knowledge(?:\.git)?$/.test(origin)) return;
+    if (!sha || sha !== gitRevParse(cacheDir, 'origin/main')) return;
+    const installer = read('show', sha + ':plugins/simpl-standards/scripts/simpl-checks/install.sh');
+    const child = spawn('bash', ['-c', installer, 'install.sh', '--if-stale'], {
+      cwd: cacheDir, detached: true, stdio: 'ignore', windowsHide: true,
+    });
+    child.on('error', error => appendRefreshLog('could not start the Lanes update', error));
+    child.unref();
+  } catch (error) {
+    appendRefreshLog('could not start the Lanes update', error);
   }
 }
 
