@@ -1,0 +1,14 @@
+[
+  {"id":"opened","target":"local","facts":{"proofs":[["https://example.com/ok"]],"tools":[{"status":"ok","name":"browser_open","detail":"https://example.com/ok"}]},"expected":"complete"},
+  {"id":"denied","target":"local","facts":{"proofs":[["https://example.com/ok"]],"tools":[{"status":"denied","name":"browser_open","detail":"https://example.com/ok"}]},"expected":"proof"},
+  {"id":"failed-tests","target":"local","facts":{"tests":"failed"},"expected":"tests"},
+  {"id":"old-review","target":"local","facts":{"reviewed":"older"},"expected":"review"},
+  {"id":"answered","target":"analysis","facts":{},"expected":"complete"},
+  {"id":"omitted","target":"analysis","facts":{"criteria":[{"id":"first","done":true},{"id":"second","done":false}]},"expected":"criteria"},
+  {"id":"restart","target":"local","facts":{"interrupted":true,"reviewed":"current"},"expected":"review"},
+  {"id":"deploying","target":"release","facts":{"pulls":[{"state":"merged","deploy":"running","checks":"passing"}]},"expected":"production"},
+  {"id":"local","target":"local","facts":{},"expected":"complete"},
+  {"id":"analysis-only","target":"analysis","facts":{"edited":true},"expected":"scope"},
+  {"id":"reviewer-edit","target":"local","facts":{"observer":true,"edited":true},"expected":"scope"},
+  {"id":"already-sent","target":"local","facts":{"operation":{"id":"example-01","state":"applied"}},"expected":"reconcile"}
+]

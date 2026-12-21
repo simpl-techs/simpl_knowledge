@@ -161,6 +161,7 @@ function managedBlock(alwaysOn, cacheDir) {
     '',
     'Org skills live in `~/.agents/skills` and `~/.codex/skills` as symlinks to the simpl_knowledge cache.',
     'Consult them before inventing conventions; do not restate their rules here.',
+    'For work modes, implementation or review, use `~/.agents/skills/change-loop/harness.json` for the assigned role, delivery target and limits, including on resume.',
   ];
   if (alwaysOn.length) {
     lines.push(
