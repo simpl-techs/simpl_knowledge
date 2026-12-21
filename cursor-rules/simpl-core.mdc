@@ -5824,8 +5824,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     raises is logged (`strategy.fact_failed`) and passed.
   - Opening records the connection as it was (`prior_claimed`, `prior_status_id`; NULL when
     standard was working it). Ending for a reason that is not the person's
-    (`directive_delivery.RELEASING_REASONS`) cancels the directive's wakes and queued rows
-    and gives a claimed connection back, unless the person engaged on the thread since the
+    (`directive_delivery.RELEASING_REASONS`) cancels the directive's wakes and the queued rows
+    written under it or the directives it superseded (`OutreachDirectiveRepository.chain_ids`:
+    a row keeps the id of the one it was written under), and gives a claimed connection back, unless the person engaged on the thread since the
     chain opened (`ENGAGEMENT_FACTS`: then only its wakes go and the walk answers as
     standard); a call, referral, reply or decline keep the thread.
   - Shadow (`emits_directives` false) withdraws live directives.
