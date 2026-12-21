@@ -690,7 +690,10 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     const hookScript = path.join(sampleRepo, '.claude/hooks/sync-cursor-internal.sh');
     const marker = path.join(sampleRepo, '.executed-by-hook');
     write(path.join(sampleRepo, '.agent/INTERNAL.md'), '# Internal\n');
-    write(hookScript, `#!/usr/bin/env bash\nmkdir -p "${sampleRepo}/.cursor/rules"\ntouch "${marker}" "${sampleRepo}/.cursor/rules/repo-internal.mdc"\n`);
+    write(
+      hookScript,
+      `#!/usr/bin/env bash\nmkdir -p "${sampleRepo}/.cursor/rules"\n: > "${marker}"\n: > "${sampleRepo}/.cursor/rules/repo-internal.mdc"\n`,
+    );
     fs.chmodSync(hookScript, 0o755);
 
     const result = run(f, process.execPath, [adapter, 'session-refresh'], {
