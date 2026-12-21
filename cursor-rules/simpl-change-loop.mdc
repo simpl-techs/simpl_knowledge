@@ -136,4 +136,4 @@ The simpl-standards plugin runs `simpl-checks` at three moments. They guide; CI 
 
 ## If `simpl-checks` is missing
 
-The plugin installs it at session start, in the background: a venv in `~/.simpl/simpl-checks`, linked into `~/.local/bin`, from `simpl-techs/simpl_devops` main. It needs Python 3.12 or later and a `gh` login. To install it now, run `bash <this skill's folder>/../../scripts/simpl-checks/install.sh`. Command reference: the simpl_devops README, section *`simpl-checks`: the checks before a push*.
+The shared Knowledge refresh checks Lanes in the background in Desk and at session start in Claude Code, Codex and Cursor. It checks DevOps main again after 15 minutes, even when the rules did not change. It uses Python 3.12 or 3.13 and GitHub access to `simpl-techs/simpl_devops`. The venv is in `~/.simpl/simpl-checks`, linked into `~/.local/bin`. Check `~/.simpl/simpl-checks-install.log` if an update fails. To install it now, run `bash <this skill's folder>/../../scripts/simpl-checks/install.sh`. Command reference: the simpl_devops README, section *`simpl-checks`: the checks before a push*.

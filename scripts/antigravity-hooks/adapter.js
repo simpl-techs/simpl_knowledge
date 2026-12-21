@@ -10,8 +10,6 @@
  *   - Runs target scripts in payload.cwd (Antigravity invokes plugin hooks in the plugin dir).
  *   - Translates hookSpecificOutput.additionalContext / additional_context ->
  *     {"injectSteps":[{"systemMessage":{"systemMessage":...}}]} (strict protojson).
- *   - For session-refresh, also triggers simpl-checks/install.sh --if-stale detached so
- *     Antigravity-only machines keep simpl-checks current without blocking startup.
  *
  * Usage:
  *   node ./scripts/adapter.js session-refresh
@@ -21,7 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 
 function resolveCacheDir() {
   if (process.env.SIMPL_KNOWLEDGE_CACHE) {
@@ -96,29 +94,6 @@ function resolveRepoCwd(payload) {
   return process.cwd();
 }
 
-function spawnSimplChecksRefresh(cacheDir) {
-  if (!cacheDir || process.env.SIMPL_CHECKS_SKIP_REFRESH === '1') return;
-  const installer = path.join(
-    cacheDir,
-    'plugins',
-    'simpl-standards',
-    'scripts',
-    'simpl-checks',
-    'install.sh',
-  );
-  if (!fs.existsSync(installer)) return;
-  try {
-    const child = spawn('bash', [installer, '--if-stale'], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    });
-    child.unref();
-  } catch (err) {
-    console.error(`[antigravity-adapter] simpl-checks refresh spawn failed: ${err.message}`);
-  }
-}
-
 function emitJson(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
@@ -176,10 +151,6 @@ async function main() {
     encoding: 'utf8',
     timeout: 24_000,
   });
-
-  if (scriptName === 'session-refresh') {
-    spawnSimplChecksRefresh(resolveCacheDir());
-  }
 
   if (res.error || (res.status !== 0 && res.status !== null)) {
     console.error(

@@ -77,9 +77,9 @@ function fixture(agents = ['codex', 'cursor']) {
     const dir = agent === 'antigravity' ? path.join(home, '.gemini', 'antigravity') : path.join(home, `.${agent}`);
     fs.mkdirSync(dir, { recursive: true });
   }
-  const env = { ...process.env, HOME: home, PATH: bin, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temp, 'gitconfig'),
+  const env = { ...process.env, HOME: home, PATH: bin, GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(temp, 'gitconfig'),
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${upstream}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/simpl-techs/simpl_knowledge.git' };
-  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SIMPL_KNOWLEDGE_CACHE', 'SIMPL_KNOWLEDGE_FORCE_REFRESH', 'SIMPL_SHARED_HOOKS', 'SIMPL_CODEX_FORCE', 'SIMPL_ANTIGRAVITY_FORCE', 'SIMPL_CHECKS_SKIP_REFRESH', 'VALIDATE_BASE_REF', 'GITHUB_BASE_REF', 'GITHUB_WORKSPACE']) delete env[key];
+  for (const key of ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SIMPL_CHECKS_HOME', 'SIMPL_CHECKS_REF', 'SIMPL_KNOWLEDGE_CACHE', 'SIMPL_KNOWLEDGE_FORCE_REFRESH', 'SIMPL_SHARED_HOOKS', 'SIMPL_CODEX_FORCE', 'SIMPL_ANTIGRAVITY_FORCE', 'VALIDATE_BASE_REF', 'GITHUB_BASE_REF', 'GITHUB_WORKSPACE']) delete env[key];
   return { temp, home, bin, env, upstream, cache: path.join(home, '.simpl_knowledge/cache') };
 }
 function run(f, command, args, options = {}) {

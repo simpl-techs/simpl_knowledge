@@ -10,7 +10,7 @@ description: Normalized hook payload across Cursor, Claude Code, Codex, and Anti
 - Location: `simpl_knowledge/scripts/shared-hooks/*.js`.
 - Cursor: `scripts/cursor-hooks/adapter.js` (project `.cursor/hooks/` or global `~/.cursor/hooks/`) maps events → synthetic Claude-like payload, then runs e.g. `node …/secret-scan.js` or `node …/session-refresh.js`.
 - Claude Code: same scripts; PreToolUse hooks use native stdin JSON. SessionStart refresh calls `session-refresh.js` with empty stdin (see `session-start-refresh.sh`).
-- Antigravity: `scripts/antigravity-hooks/adapter.js` (copied into `~/.gemini/config/plugins/simpl-knowledge/scripts/adapter.js`) bridges `SessionStart` (`session-refresh`, `load-instincts`) in `payload.cwd` and emits strict camelCase protojson `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` (plus detached `simpl-checks/install.sh --if-stale`). `simpl-checks` lifecycle hooks call `scripts/shared-hooks/simpl-checks.js antigravity ...` directly.
+- Antigravity: `scripts/antigravity-hooks/adapter.js` (copied into `~/.gemini/config/plugins/simpl-knowledge/scripts/adapter.js`) bridges `SessionStart` (`session-refresh`, `load-instincts`) in `payload.cwd` and emits strict camelCase protojson `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`. `simpl-checks` lifecycle hooks call `scripts/shared-hooks/simpl-checks.js antigravity ...` directly.
 
 ## Wired today
 
