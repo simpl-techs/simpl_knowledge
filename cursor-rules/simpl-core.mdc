@@ -10196,7 +10196,12 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
   operation is off or needs a newer browser (`OPERATION_OFF`) leaves that part out and
   the walk goes on. A sender's slug is looked up at most 5 times a walk, on their profile
   card (`profile_top_card`, the request the extension uses for it), which is not counted in
-  the seat's profile views, as the sends' card reads are not.
+  the seat's profile views, as the sends' card reads are not. Someone with no public page
+  known and no lead carrying their member id raises `PeopleUnidentified` and nothing of the
+  thread is saved (filed by member id they would be a second lead beside the one held by
+  page). Someone whose lead carries the member id needs no lookup. A failed lookup holds
+  the conversation and counts as a failed walk; a thread that only waits because the walk's
+  5 lookups are spent is held without counting.
 - **The writer.** `LinkedInThreadStore.save_thread(...)` saves through the same Postgres
   functions as simpl_sales' `conversation_update` and `new_linkedin_message` routes
   (`create_or_get_conversation_with_thread`, `upsert_linkedin_participant`,
