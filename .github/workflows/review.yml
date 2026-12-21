@@ -1,0 +1,14 @@
+# Wake Lanes on main after a review without granting this job access to its secrets.
+name: review
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Review updated"
