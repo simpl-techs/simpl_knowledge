@@ -58,13 +58,22 @@ describe('Lanes in the public Knowledge repository', () => {
     assert.match(checkouts[0], /persist-credentials: false/);
     assert.equal(tokens.length, 2);
     assert.match(tokens[0], /id: source\b[\s\S]*repositories: simpl_devops\n +permission-contents: read\n/);
+    assert.doesNotMatch(tokens[0], /permission-.*: write/);
     assert.match(tokens[1], /id: knowledge\b[\s\S]*repositories: simpl_knowledge\n/);
     assert.ok(tokens[1].includes("permission-contents: ${{ needs.resolve.outputs.internal == 'true' && 'write' || 'read' }}"));
-    assert.match(tokens[1], /permission-pull-requests: read/);
     assert.match(tokens[1], /permission-statuses: write/);
-    assert.match(tokens[1], /permission-issues: write/);
-    assert.match(lanes, /LANES_TOKEN: \$\{\{ steps\.knowledge\.outputs\.token \}\}/);
     for (const step of steps) assert.doesNotMatch(step, /github\.event\b|github\.head_ref\b/);
+  });
+
+  it('lets the Knowledge app token create and edit the verdict on a PR', () => {
+    const steps = workflow('lanes.yml').split(/^      - /m);
+
+    const token = steps.find(step => step.includes('id: knowledge\n'));
+    const evaluate = steps.find(step => step.includes('python -I -m simpl_devops.lanes'));
+
+    assert.match(token, /^ +permission-pull-requests: write$/m);
+    assert.match(token, /^ +permission-issues: write$/m);
+    assert.match(evaluate, /LANES_TOKEN: \$\{\{ steps\.knowledge\.outputs\.token \}\}/);
   });
 });
 

@@ -80,6 +80,8 @@ Il workflow [lanes](.github/workflows/lanes.yml) usa un runner GitHub per esegui
 
 Il job usa l’ambiente `lanes`, limitato a `main`. Un token di sola lettura scarica DevOps e un token separato opera su Knowledge. Il job legge la PR tramite API. La validazione del codice della PR rimane in `validate-agent-infra.yml`, senza le credenziali di Lanes.
 
+Lanes crea o aggiorna il commento sulla PR prima di salvare l’artefatto `lanes-verdict`. Il token per Knowledge richiede la scrittura su `Pull requests` e `Issues` perché [GitHub può rifiutare i commenti sulle PR con la sola scrittura su Issues](https://github.com/github/rest-api-description/issues/6994). Il permesso di scrittura su `Contents` resta limitato alle PR interne verso `main`.
+
 Il workflow [review](.github/workflows/review.yml) segnala l’apertura, la riapertura, i nuovi commit, il passaggio da bozza a pronta, le modifiche alle etichette e l’invio o la revoca di una revisione. Non scarica codice e ha i permessi disattivati. Al termine di `review` e di `Validate agent infra`, GitHub avvia Lanes su `main` tramite `workflow_run`. Rimane attiva la [protezione di GitHub per i repository pubblici](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
 
 Se GitHub omette il numero della PR di un fork, il job di sola lettura cerca una sola PR aperta verso `main` con lo stesso repository, ramo e commit di origine. [GitHub sospende gli eventi `pull_request` in presenza di conflitti](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request). Risolverli prima di verificare l’avvio.
