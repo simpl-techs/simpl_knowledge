@@ -1,23 +1,151 @@
-# Every pull request gets a verdict from its `Validate agent infra` run. A pull request
-# with the label `simpl-merge` is merged by lanes once its verdict says `merge`; a
-# contributor's waits for core (simpl_devops policy/simpl_knowledge.toml).
+# Public repositories cannot call a private reusable workflow. Launch the same
+# Lanes entry point here, with Knowledge's own event and protected environment.
 name: lanes
 
 on:
   pull_request_target:
-    # `labeled`: `simpl-merge` added after the checks went green acts at once.
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_run:
-    workflows: [Validate agent infra]
+    workflows: [Validate agent infra, review]
     types: [completed]
 
 permissions: {}
 
 jobs:
+  resolve:
+    if: >-
+      github.repository == 'simpl-techs/simpl_knowledge' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'pull_request_target' ||
+       github.event.workflow_run.event == 'pull_request' ||
+       github.event.workflow_run.event == 'pull_request_review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.result }}
+      internal: ${{ steps.pr.outputs.internal }}
+    steps:
+      - id: pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          result-encoding: string
+          script: |
+            const {pull_request: pull, workflow_run: run, repository} = context.payload;
+            function resolved(pr) {
+              // Public forks can receive a verdict, never a token able to merge them.
+              if (repository.id && pr.head?.repo?.id === repository.id &&
+                  pr.base?.repo?.id === repository.id && pr.base.ref === 'main') {
+                core.setOutput('internal', 'true');
+              }
+              return String(pr.number);
+            }
+            if (pull) return resolved(pull);
+            const pulls = run.pull_requests || [];
+            if (pulls.length > 1) throw new Error('Ambiguous workflow run');
+            if (pulls.length === 1) return resolved(pulls[0]);
+
+            // Fork runs can omit the PR. Resolve only the exact, still-open head.
+            const source = run.head_repository;
+            const owner = source?.full_name?.split('/')[0];
+            if (!source?.id || !owner || !run.head_branch || !run.head_sha) return '';
+            const candidates = await github.paginate(github.rest.pulls.list, {
+              ...context.repo, state: 'open', base: 'main', per_page: 100,
+              head: owner + ':' + run.head_branch
+            });
+            const matches = candidates.filter(pr =>
+              pr.head.repo?.id === source.id && pr.head.ref === run.head_branch &&
+              pr.head.sha === run.head_sha && pr.base.repo?.id === repository.id &&
+              pr.base.ref === 'main'
+            );
+            if (matches.length > 1) throw new Error('Ambiguous fork head');
+            // Preserve the original event for DevOps to handle runs ending after merge.
+            return matches.length ? resolved(matches[0]) : '';
+
   lanes:
-    uses: simpl-techs/simpl_devops/.github/workflows/pr-lanes.yml@main
-    with:
-      checks-workflow: validate-agent-infra.yml
-      # SimpL's own spot VMs (n2d-standard-2: the job only calls GitHub's API).
-      runs-on: simpl-ci-2
-    secrets: inherit
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: lanes
+      deployment: false
+    concurrency:
+      group: lanes-${{ github.repository }}-${{ needs.resolve.outputs.number || github.run_id }}
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Only the trusted DevOps branch is checked out. The PR is read via the API.
+      - name: Read the Lanes package
+        id: source
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.LANES_APP_ID }}
+          private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}
+          owner: simpl-techs
+          repositories: simpl_devops
+          permission-contents: read
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: simpl-techs/simpl_devops
+          ref: refs/heads/main
+          path: simpl_devops
+          token: ${{ steps.source.outputs.token }}
+          persist-credentials: false
+
+      - name: Install only the Lanes extra
+        run: python -m pip install --disable-pip-version-check --quiet './simpl_devops[lanes]'
+
+      - name: Authorize verdicts on Knowledge only
+        id: knowledge
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.LANES_APP_ID }}
+          private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}
+          owner: simpl-techs
+          repositories: simpl_knowledge
+          permission-actions: read
+          permission-members: read
+          permission-pull-requests: read
+          permission-statuses: write
+          permission-issues: write
+          permission-contents: ${{ needs.resolve.outputs.internal == 'true' && 'write' || 'read' }}
+
+      - name: Evaluate the pull request
+        env:
+          LANES_PR: ${{ needs.resolve.outputs.number }}
+          LANES_INTERNAL: ${{ needs.resolve.outputs.internal }}
+          LANES_TOKEN: ${{ steps.knowledge.outputs.token }}
+          LANES_BOT_LOGIN: ${{ steps.knowledge.outputs.app-slug }}[bot]
+          LANES_CHECKS_WORKFLOW: validate-agent-infra.yml
+          LANES_VERDICT_PATH: ${{ runner.temp }}/verdict.json
+        # A Python traceback can contain private source lines. Keep it off public logs.
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -n "$LANES_PR" ]]; then
+            jq --argjson number "$LANES_PR" \
+              'if (.workflow_run.pull_requests | length) == 0 then .workflow_run.pull_requests = [{number: $number}] else . end' \
+              "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/lanes-event.json"
+            export GITHUB_EVENT_PATH="$RUNNER_TEMP/lanes-event.json"
+          fi
+          if [[ "$LANES_INTERNAL" != true ]]; then
+            echo "Automatic merge is disabled outside internal PRs to main. Remove simpl-merge and merge manually after review." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if ! python -I -m simpl_devops.lanes > "$RUNNER_TEMP/lanes.log" 2>&1; then
+            echo "::error::Lanes failed to evaluate this event. Check the app permissions and the validation run."
+            exit 1
+          fi
+
+      - name: Upload the verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lanes-verdict
+          path: ${{ runner.temp }}/verdict.json
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true

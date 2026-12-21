@@ -76,6 +76,16 @@ Config di riferimento: [config/simpl.json](config/simpl.json).
 
 ## CI
 
+Il workflow [lanes](.github/workflows/lanes.yml) usa un runner GitHub per eseguire il pacchetto Lanes del ramo `main` di DevOps. [GitHub permette ai repository pubblici di richiamare solo workflow pubblici](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#access-to-reusable-workflows). Le regole di valutazione restano in DevOps.
+
+Il job usa l’ambiente `lanes`, limitato a `main`. Un token di sola lettura scarica DevOps e un token separato opera su Knowledge. Il job legge la PR tramite API. La validazione del codice della PR rimane in `validate-agent-infra.yml`, senza le credenziali di Lanes.
+
+Il workflow [review](.github/workflows/review.yml) riattiva Lanes quando arriva o viene revocata una revisione. Se GitHub omette il numero della PR di un fork, il job di sola lettura cerca una sola PR aperta verso `main` con lo stesso repository, ramo e commit di origine.
+
+Solo le PR interne verso `main` possono ricevere un token con permesso di merge. Per i fork, il verdetto di Lanes resta consultabile e il merge è manuale dopo la revisione. Rimuovere l’eventuale etichetta `simpl-merge` per evitare un tentativo di merge che GitHub rifiuterebbe.
+
+Dopo il merge di una modifica al workflow, rieseguire **Validate agent infra** su una PR aperta. Nel nuovo run di **lanes** verificare il job, l’artefatto `lanes-verdict` e il commento riferito all’ultimo commit della PR.
+
 `bash scripts/ci/validate-agent-infra.sh` validates hooks, matching plugin versions, and that no two skills map to the same `cursor-rules/*.mdc` (library syncs run it before pushing, so a stale skill copy blocks the sync instead of silently overwriting a rule).
 Use `VALIDATE_BASE_REF=main` to check release bumps against the PR base, including local pending edits.
 `node --test tests/*.test.js` exercises bootstrap, refresh and library sync in disposable homes and clones; GitHub labels and Claude updates are mocked at the CLI/API boundary. No network, credentials or npm packages are required.
