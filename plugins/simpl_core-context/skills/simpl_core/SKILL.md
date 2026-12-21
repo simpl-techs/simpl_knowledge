@@ -4186,12 +4186,16 @@ two one-off loads that fill it. Nothing reads these tables yet; today's
 from simpl_core.models.geo import (
     GeoLocation, GeoLocationAnswer, GeoLocationMention, LocationKind, MentionStatus,
 )
-from simpl_core.services.geo.mention_copy import copy_chunk, copy_resume_point
+from simpl_core.services.geo.mention_copy import (
+    active_icp_countries, copy_chunk, copy_resume_point, rank_chunk,
+)
 from simpl_core.services.geo.seed import seed_iso_locations
 
 report = await seed_iso_locations(session)   # SeedReport: inserted and kept, per level
 cursor = await copy_resume_point(session)     # largest id the night copy wrote, or None
 chunk = await copy_chunk(session, after=cursor, size=1000)  # CopiedChunk; caller commits
+countries = await active_icp_countries(session)  # ISO-3 codes; once per run
+ranked = await rank_chunk(session, countries=countries, size=1000)  # RankedChunk; caller commits
 ```
 
 - `GeoLocation`: a country, region, province, town, metro area or group, with its ISO
@@ -4216,6 +4220,15 @@ chunk = await copy_chunk(session, after=cursor, size=1000)  # CopiedChunk; calle
   location ids, so a row held by 100,000 companies sends no parameter per company. simpl_flow's `geo_mention_copy_flow` runs it at night. Its mentions carry
   `source` `COPY_SOURCE` ("copy"), and the night copy resumes only from those: another
   writer of copied rows (the location lane) uses its own source.
+- `rank_chunk` gives the next 1,000 copied mentions with no `rank` theirs, the order the
+  location lane asks the backlog in (lowest first): a company in a country an active
+  ICP's enabled filters keep (`active_icp_countries`, from `location.country =` / `IN`
+  in `sales.icp_filters.wish_list`), then other companies, then job offers only, then
+  no user; more users first within a group. `rank_of(tier, users)` is
+  `tier * 10**8 + (10**8 - min(users, 10**8 - 1))`, computed per mention, so nothing
+  sorts the backlog. It reads waiting copied mentions with no rank on the queue index
+  and writes in one transaction; a ranked mention leaves that range, so a stopped run
+  resumes with no cursor. `ranked == 0` means the backlog is ranked.
 
 ### Email word lists
 
