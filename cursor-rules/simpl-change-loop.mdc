@@ -135,6 +135,36 @@ An open `main-broken` issue means main fails that test for everyone: every PR th
 - Before you start a fix, in any of these cases, read the issue's comments and the open pull requests that name it. If nobody is on it, comment on the issue that you are, so two agents do not fix it twice; if someone is, leave it to them.
 - The issue closes itself when the test passes on main. Skipping, marking xfail, deleting or loosening the test is not a fix: that is a person's call (*Rules*).
 
+## A break in production
+
+When what you fix, or find, already reached users, file it: an issue labelled `incident` in the repository whose change caused it. It is the only record of what the checks let through; `simpl-checks report` lists them, and a check that would have caught several is worth building.
+
+- **What counts:** users, leads or customers met it (an error, a message not sent or sent wrong, a page that failed, a job that did nothing for days). A failing test, a bug nobody met yet or a slow query does not.
+- **When:** as soon as you know it, before the cause is found; add the cause later. Do it yourself, without asking, and tell your person. Search every repository first (`gh search issues --owner simpl-techs --label incident --sort created`): one issue per break, wherever it shows.
+- **Where, while the cause is unknown:** the repository that shows the break. Once you know the cause is another repository's change, move the issue there (`gh issue transfer <n> simpl-techs/<repo> -R simpl-techs/<where it is>`), never file a second one. A transfer drops the label without an error where the repository has none: create it there first (below).
+- **What it says:** the title is what users saw. The body has the pull request that caused it, as its link (`Caused by <link>`; "cause not in our code" for a provider's outage), from when to when, how many, how it was found, and what fixed it. Give numbers you read, not guesses, and never a customer's or a lead's name, email or message: every collaborator reads issues. simpl_knowledge is public: never file one there about another repository.
+
+  ```bash
+  gh issue create -R simpl-techs/<repo> --label incident --title "<what users saw>" --body "Caused by <PR link>. <from when to when, how many, how it was found>."
+  ```
+
+  "label not found": create it, `gh label create incident -R simpl-techs/<repo> -c D93F0B -d "A production incident: what users saw, and the PR that caused it"`, and file again. Without the label no report counts it.
+- **It closes when the fix is live, not at a merge that deploys nothing.** In simpl_api, simpl_ops, simpl_sales and simpl_dashboard, which deploy at the merge, write `Closes <owner>/<repo>#N` in the fix's pull request. Elsewhere write `Refs <owner>/<repo>#N`, and close it yourself once you saw the fix live, with a line saying what fixed it. The same without a pull request (a setting, a provider).
+- A security hole or an exposed key is never an issue: tell your person, and stop there.
+
+## Library alerts
+
+GitHub lists the vulnerable libraries of each repository. Nobody works through that list, so the fixes travel with your work. `simpl-checks alerts` says which ones one command fixes here, which are worth one try, which range of ours holds the rest, and whether a pull request already takes them.
+
+- **Your change moves `poetry.lock` or `package-lock.json` anyway:** take the fixes along. `ready` prints the command. The whole suite runs for that change in any case, so do it before the pull request leaves draft. The one exception is a change of `simpl-*` pins alone that a deploy waits for: the fixes make it yellow, so they go in their own pull request.
+- **It does not:** once your pull request is open and its checks run, the hook says when critical or high alerts wait. Take them in a pull request of their own, from a branch `chore/library-alerts`, never mixed into a feature. Skip it when your person waits for something urgent, or when you work for a contributor. Once per session is enough.
+- **Then as any change:** `simpl-checks ready`, the review, the push. A lock file that only moves libraries it already had is yellow, so you merge it once the checks pass (*Who says merge*). Run the command with the Poetry version `alerts` names. It also moves the `simpl-*` pins: `ready` says what they bring, migrations included.
+- **A test fails on a moved library, or the command leaves one where it was:** leave that library out, say which and why in the pull request, and keep the rest. You are offered each library once a week at most.
+- **A package the lock never had comes in with them:** a newer release can ask for one, and `ready` then shows the lock file red. Take that library, or the whole try, out again and keep the rest, so the other fixes do not wait for a yes. When it fixes a critical or high alert, put it in a pull request of its own and ask your person.
+- **Worth one try:** somebody else's package pins the vulnerable one. Run the command `alerts` prints, which moves both, then `alerts` again. What is still listed did not move: leave it, and put the lock back as it was if nothing did.
+- **Held by a range of ours:** `alerts` names the manifest or the `simpl-*` package and its range. Raising it is red: offer it to your person, do not start it alone.
+- Open no issue about an alert: the list is already in GitHub. In simpl_knowledge, which is public, never write which library or repository has one.
+
 ## Rules
 
 - **Merge only on green.** Merge when `next` is `merge`; in a repository without lanes, where no verdict comes, when every check on the head commit passed. Never while checks are missing, running or failing, and never with `--admin` past them: a passing local run does not replace them. Where lanes runs (the PR has a comment by `simpl-lanes[bot]`), a merge is the label `simpl-merge`, added at once even while the checks run (*Who says merge*): lanes squash-merges the PR when the verdict on its head says `merge`, and never with a check failing. It does not look at the colour. No approval click and no `--admin` are needed. In a repository without lanes, `--admin` past the review alone is your person's call: use it only when they asked you to merge. If CI cannot run at all, tell your person and let them decide; an exception they grant ends when CI runs again.
