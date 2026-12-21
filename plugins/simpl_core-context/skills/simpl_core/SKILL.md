@@ -1608,14 +1608,17 @@ with the message it always had (so `except RuntimeError` and rescue chains keyed
 on the text are unaffected), carrying `agent_id`, `failure`, the call's live
 attempt trail and `kind`, from `classify_producer_failure`: `thread` (every
 answer was unusable: invalid, or cut off at its target's output cap), `rejected` (the provider refused the request: 400, 413,
-422), `infrastructure` (5xx, 429, 408, 401, 403, 404, a transport error, a
+422), `infrastructure` (5xx, 429, 408, 401, 402, 403, 404, a transport error, a
 deadline, a cancelled attempt, the call ceiling, a reply the client could not read
 as a completion: `UnexpectedModelBehavior`) or `unclassified` (attempts
 that disagree, an empty trail, anything unknown). It is code, not a model: each
-attempt is read by its recorded outcome, its exact error class and, for an HTTP
-error, the `status_code: NNN,` prefix of its message, and the call is a kind
-only when every attempt is. A caller that retries work decides what to charge
-from it, so an outage does not use up retries meant for bad input. It is raised
+attempt is read by its recorded outcome, its exact error class and its HTTP status
+(the `http_status` simpl_ia recorded, whatever the class, else the `status_code: NNN,`
+prefix of a `ModelHTTPError` message), and the call is a kind only when every attempt
+is. A caller that retries work decides what to charge from it, so an outage does not
+use up retries meant for bad input; `failed_on_infrastructure(failure, attempts)` asks
+the weaker question, whether any attempt failed for want of an answer (the planner treats
+such a call as transient). It is raised
 from `AgentExecution.error`, the exception the call already reported: for a call no
 model in the chain answered, a `ModelChainFailed` whose message lists every model
 with its HTTP timeout, its attempt deadline ("model budget") and what it did, a model
@@ -4964,7 +4967,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   arrivals go to the unit holding the person.
 - **Jobs** for simpl_flow to deploy: `services.strategy.jobs.admit_offers`,
   `scan_facts`, `run_intake` (the planner's intake, below), `reconcile_directives`,
-  `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert; a
+  `observe_outcomes` (scoring, below), `report_health` (overdue or failed reviews alert,
+  naming the newest failed reviews, `jobs.ALERT_FAILED_LISTED` (4, what simpl_tracker posts
+  uncut), each with its counts of both kinds and 120 characters of its `last_error`
+  (`jobs.failed_review_line`); a
   first plan the customer's spent first-plan budget holds back is not overdue) and
   `rank_proposals` (the proposal queue's ranks, below). Run by hand, not scheduled:
   `backfill_touched(db, customer_id=, limit=, now=)`, once per customer when its strategy is
@@ -4993,7 +4999,25 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **Planner run**: `services.strategy.planning_run.run_planning(db, planner, now=...,
   turns_at_once=TURNS_AT_ONCE)` plans up to `turns_at_once` (8) companies at the same time.
   It claims for `RUN_DEADLINE` (35 min) from its start and ends once nothing is due; a turn
-  past `TURN_TIMEOUT` (15 min) is cancelled and its review given back. Runs may overlap:
+  past `TURN_TIMEOUT` (15 min) is cancelled (`turn_failure.TurnTimedOut`) and its review
+  given back. A review given back waits by its failure's kind (`services.strategy.turn_failure`):
+  a transient one (`is_transient`: a timeout, a dropped connection, a model call any of whose
+  attempts a provider did not answer, `call_failure.failed_on_infrastructure`) 1, 2, 4, 8,
+  16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
+  any other 1 hour, `failed` once the review has spent `MAX_ATTEMPTS` (3) claims. The kinds
+  are counted apart (migration `20261221100000_strategy_review_transient_failures.sql`): a
+  transient failure gives its claim back (`attempts` does not count it, as `defer`) and
+  counts in `strategy_review.transient_failures`, so an outage takes none of the claims
+  bad input gets. A claim no turn came back to (the job died) is a transient failure, taken
+  again after the same waits counted from its claim, at least `RECLAIM_AFTER` (`claim_due`'s
+  `stranded_waits`, `turn_failure.TRANSIENT_WAITS`), until it would be the
+  `MAX_TRANSIENT_ATTEMPTS`-th; abandoned then, the review keeps the earlier error after
+  `claim abandoned`. A host on an older simpl_core that resets a failed review zeroes
+  `attempts` only, so deploy the planner (simpl-outreach) and simpl_flow together. `give_back(..., transient=, max_attempts=)` takes the failure's kind
+  and the count of that kind that fails the review. `strategy_review.last_error`
+  (`turn_failure.describe`: for a failed model call its kind and each attempt's provider,
+  model and error) stays through a reset and the next claim until a turn ends the review;
+  a failed model call's `planning_run` row names the model it last tried. Runs may overlap:
   claims are `SKIP LOCKED` and the first-plan budget is counted in the database.
   Each claims one due review at a time, right before its turn, and runs one planning turn on each
   (`services.strategy.planning_turn.run_turn`): a reply turn when the review was asked for
