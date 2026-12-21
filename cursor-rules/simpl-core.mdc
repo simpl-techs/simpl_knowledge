@@ -4950,9 +4950,31 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     first plans, written today, waiting, rooms, admitted).
 - **The plan unit** (`models.strategy.unit.PlanUnitKey`: customer, company, ICP or None):
   one open `sales.pool_company` row per unit, so a company offered for two ICPs is two
-  units with two plans, reviews, leases and runs. The manual profile, for a company outside
-  any ICP, is `admitted_icp_id` NULL (`PlanUnitKey.manual`): no ICP row stands for it.
-  `PoolEntryService.admit(unit, entered_by=, at=)`; `PoolCompany.unit` reads the key back.
+  units with two plans, reviews, leases and runs. A company enters for one of the
+  customer's ICPs, or under the manual profile (`admitted_icp_id` NULL,
+  `PlanUnitKey.manual`) for a source of its own (`services.strategy.no_icp_source`,
+  `NoIcpSource`: `inbound`, an `inbound.lead.received` not from a meeting fact;
+  `calendar_booking`, a booking that opened the person's connection; `sales_conversation`,
+  a connection the conversation processor opened on a seller's sales thread, or the two of
+  a prospect a seller forwarded to a colleague by email (`EMAIL_FORWARD_VIA`), not one that
+  answers a vendor's pitch (`vendor_pitch.answers_a_vendor_pitch`); never at a parking
+  company; each read on the connections that work for the customer,
+  `services.strategy.customer_connections.any_connection`), stored in
+  `pool_company.no_icp_source`.
+  `PoolEntryService.admit(unit, entered_by=, at=)` answers `no_icp` to any other unit with
+  none and `covered_by_icp` where an open ICP unit of the customer works the company, one
+  unit of a company at a time (an advisory lock on the customer and the company); the
+  refill skips such connections, and the walk's hand-over answers them as at a company the
+  customer set aside. An ICP unit that enters closes the company's open unit with no ICP
+  (`icp_unit_took_over`, `PoolCompanyRepository.close_ending_holdings`, which ends its
+  branches, plan, timers and review through `sales.fn_pool_company_end_holdings`; its live
+  directives are withdrawn in the same step), but answers `answer_waiting` and waits while
+  that unit's review is to answer a reply or an acceptance (`ANSWERED_AT_ONCE`). A new
+  connection at a unit with no ICP is filed with none (`CompanyReads.filed_icp`; a lent
+  identity keeps its loan's ICP), so no ICP's cleanup judges it, and the planner's own
+  contact there (`origin = 'strategy'`) never brings an ICP unit in; a lead handed to a
+  colleague (`LeadHandoffService`) keeps the forwarder's ICP. `PoolCompany.unit` reads the
+  key back.
   A unit keeps its profile; its ICP deleted, it closes `not_in_target`. Until
   `pool_company_one_open` is dropped (its part in
   `20261130120600_strategy_planner_and_agent_framework.sql`), a second unit of a company
