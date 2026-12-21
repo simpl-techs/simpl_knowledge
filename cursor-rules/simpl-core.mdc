@@ -6025,7 +6025,7 @@ UI action `createInstantRepost` (flagship-web), not the voyager API. `post_comme
 `post_repost` set `redispatch: false` (never handed to an extension twice); one that times
 out fails as `outcome_unknown`, never retried.
 
-**One count of a seat's profile views** (`services.light_moves.seat_views`, extension plan
+**One count of a seat's profile views** (`repositories.extension_proxy.seat_views`, extension plan
 X8, Q17 (a); the review of simpl_core#549, I1): every profile a seller's extension opens is a
 `profile_positions` proxy request, whoever asked (light-move views, employment checks,
 simpl_flow's fresh profiles, research's seat reads), and they all spend the one
@@ -6035,11 +6035,22 @@ any `source_type`, plus a light-move view claimed (`RUNNING`) whose request is n
 yet, once (`extension_proxy.seat_profile_views_since`, an owner-rights function that returns
 a number; `research_read_repository.seat_profile_views_since(session, user_id, since)`;
 partial index `extension_proxy_request_profile_views_idx`, migration `20261119150100`).
-`LightMoveQueue.done_today` is not added: it would count light-move views twice. The
-light-move executor calls `lock_seat_views(session, user_id)` (a transaction advisory lock)
-before reading the count and keeps it until its claim commits; research's admission takes
-the same lock inside its function. Employment checks and fresh profiles are counted but do
-not check the count yet (their repositories' follow-up). `seat_of_customer(session,
+`LightMoveQueue.done_today` is not added: it would count light-move views twice.
+**The limit is kept where a view is written, so a new caller needs no check of its own:**
+`ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
+call) refuses a `profile_positions` request past it, and `fetch_profile_positions` then
+raises `LinkedInOperationError(code=SEAT_VIEWS_SPENT)` (`"seat_views_spent"`, not
+retryable), nothing written; research's admission refuses it inside its function. Both hold
+`lock_seat_views(session, user_id)` (a transaction advisory lock) from the count to the
+commit, as the light-move executor does for its claim, which counts once, as its request.
+**A caller that needs the person's positions, not the view, reads them without the seat
+then:** `services.strategy.public_profile_reads.PublicProfileReads(db.session_scope,
+OsintRequests(...)).read(lead_id, user_id=, source_type=, idempotency_key=)` submits a
+research profile read that names no seat (its provider reads the public page; the person
+sees no view), waits up to 90 s and returns a `LandedRead`, or `None` when it was refused or
+not answered. The active `profile_read_linkedin` policy must list the `source_type`: one it
+does not list is refused every time, with an alert. A light
+move wants the view itself: it waits for tomorrow. `seat_of_customer(session,
 user_id, customer_id)`: the user is active and the customer's, or lent to it through an open
 `sales.identity_loan` (admission's seat check). A seat read checks the same rule again, and
 the seller on duty (not on vacation, not held at the onboarding shortlist; the lead's sending
@@ -6744,7 +6755,7 @@ what research finds is later work. "Questions" (`request.questions`, a policy's
       it, and `osint_caller` has no UPDATE. A research read selects it from 0.8.461, so
       `20261123120000` is applied before any service runs that version. A seat's
       light-move profile views and its
-      research reads are counted in one place (`services.light_moves.seat_views`), against
+      research reads are counted in one place (`repositories.extension_proxy.seat_views`), against
       the seat's `view_daily_limit`, with the policy's `max_views_per_seat_per_day` as
       research's share.
       States: `queued -> reading | ready | refused | failed | timed_out`, `reading ->
@@ -10182,8 +10193,9 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
   `media_from_ms` are transcribed, the newest 5 (`MAX_VOICES_PER_CONVERSATION`); an older
   voice is left out, as the extension leaves it. A voice, image or sender-slug read whose
   operation is off or needs a newer browser (`OPERATION_OFF`) leaves that part out and
-  the walk goes on. A sender's slug is looked up at most 5 times a walk, each in the
-  seat's `profile_positions` pacing slot.
+  the walk goes on. A sender's slug is looked up at most 5 times a walk, on their profile
+  card (`profile_top_card`, the request the extension uses for it), which is not counted in
+  the seat's profile views, as the sends' card reads are not.
 - **The writer.** `LinkedInThreadStore.save_thread(...)` saves through the same Postgres
   functions as simpl_sales' `conversation_update` and `new_linkedin_message` routes
   (`create_or_get_conversation_with_thread`, `upsert_linkedin_participant`,
