@@ -1,7 +1,10 @@
-# Wake Lanes on main after a review without granting this job access to its secrets.
+# Wake Lanes on main without waiting for validation or exposing its secrets here.
 name: review
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   pull_request_review:
     types: [submitted, dismissed]
 
@@ -11,4 +14,4 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Review updated"
+      - run: echo "Pull request or review updated"

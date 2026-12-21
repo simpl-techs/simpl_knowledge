@@ -3,8 +3,6 @@
 name: lanes
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_run:
     workflows: [Validate agent infra, review]
     types: [completed]
@@ -16,8 +14,7 @@ jobs:
     if: >-
       github.repository == 'simpl-techs/simpl_knowledge' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'pull_request_target' ||
-       github.event.workflow_run.event == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' ||
        github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -32,7 +29,7 @@ jobs:
         with:
           result-encoding: string
           script: |
-            const {pull_request: pull, workflow_run: run, repository} = context.payload;
+            const {workflow_run: run, repository} = context.payload;
             function resolved(pr) {
               // Public forks can receive a verdict, never a token able to merge them.
               if (repository.id && pr.head?.repo?.id === repository.id &&
@@ -41,7 +38,6 @@ jobs:
               }
               return String(pr.number);
             }
-            if (pull) return resolved(pull);
             const pulls = run.pull_requests || [];
             if (pulls.length > 1) throw new Error('Ambiguous workflow run');
             if (pulls.length === 1) return resolved(pulls[0]);
@@ -126,7 +122,7 @@ jobs:
           LANES_VERDICT_PATH: ${{ runner.temp }}/verdict.json
         # A Python traceback can contain private source lines. Keep it off public logs.
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run && -n "$LANES_PR" ]]; then
+          if [[ -n "$LANES_PR" ]]; then
             jq --argjson number "$LANES_PR" \
               'if (.workflow_run.pull_requests | length) == 0 then .workflow_run.pull_requests = [{number: $number}] else . end' \
               "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/lanes-event.json"
