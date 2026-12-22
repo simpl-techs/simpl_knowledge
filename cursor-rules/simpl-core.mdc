@@ -3667,8 +3667,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   - else each side's own site: the crawl's stored pages (`CrawledSites`, the first
     `IDENTITY_PAGES`), or its landing page asked of the research API as a fetch
     (`HomePageFetches`: one page, internal, source type `entity_resolution`, purpose
-    `entity_confirm`; one fetch a site and week, so a pass on a later night of the week
-    reads what an earlier pass asked; a refused fetch is asked again next pass), read for
+    `entity_confirm`; one fetch a site every 7 days (`REUSE_FOR`), found under this
+    week's key or last week's, so a later pass reads what an earlier one asked; a refused fetch is asked again next pass), read for
     their structure only
     (`page_keys`: links and schema.org `sameAs`). `compare_sites`: both sides pointing at
     each other (a home that moved to the other's site, a declared page) is one company, and
@@ -4056,8 +4056,8 @@ the lanes after the request path answered what it could.
   `would_link` / `would_close` and writes nothing, the feed waits at its cursor, and
   simpl_flow runs no document pass. A link is a belief with no marker column (D5).
 - **The name research rung** (`resolution.name_research.NameResearchStage`,
-  `stage.name_research`, off until switched on): one web search per case and 30-day window
-  through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
+  `stage.name_research`, off until switched on): one web search per case every 30 days, found
+  under this window's key or the last one's, through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
   become candidates, the others are read and shown to the judge as `S1..S3`
   (`site_options.HeldSites`), with no registry candidate too. Every LinkedIn page a site
   declares reaches its row; no publisher of the case's documents is a site. A search or
@@ -7392,6 +7392,7 @@ async for read in requests.follow(admission.request_id, max_wait_s=120):
     ...  # reads every 1 s (at least retry_after_s); yields reads with news; stops when
          # read.complete or the time is up
 heads = await requests.heads(open_request_ids)  # many states in one query
+asked = await requests.submitted(keys)  # internal submits by idempotency key; takes no lock
 ```
 
 - **Answer within a time budget** (picked-fixes plan X73): `follow` already stops at
@@ -7674,7 +7675,7 @@ heads = await requests.heads(open_request_ids)  # many states in one query
 - **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
   is `simpl_core.testing.FakeClock`, still importable from here):
   - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `latest`, `history`, and the watch calls above); type your dependency with it.
+    `submitted`, `latest`, `history`, and the watch calls above); type your dependency with it.
     `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
