@@ -4183,13 +4183,15 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
 
 ### The geo schema: models, seed and copy (location resolution, ENG-1562)
 
-Models for simpl_api's `geo` schema (migration `20261217183000_geo_schema.sql`), and the
-two one-off loads that fill it. Nothing reads these tables yet; today's
-`geolocation.locations` stays the place companies point at until the cutover.
+Models for simpl_api's `geo` schema (migrations `20261217183000_geo_schema.sql` and
+`20261221150000_geo_location_keys.sql`), and the two one-off loads that fill it. Nothing
+reads these tables yet; today's `geolocation.locations` stays the place companies point at
+until the cutover.
 
 ```python
 from simpl_core.models.geo import (
-    GeoLocation, GeoLocationAnswer, GeoLocationMention, LocationKind, MentionStatus,
+    GeoLocation, GeoLocationAnswer, GeoLocationKey, GeoLocationMention, LocationKind,
+    MentionStatus,
 )
 from simpl_core.services.geo.mention_copy import (
     active_icp_countries, copy_chunk, copy_resume_point, rank_chunk,
@@ -4203,16 +4205,24 @@ countries = await active_icp_countries(session)  # ISO-3 codes; once per run
 ranked = await rank_chunk(session, countries=countries, size=1000)  # RankedChunk; caller commits
 ```
 
-- `GeoLocation`: a country, region, province, town, metro area or group, with its ISO
-  code and `ancestor_ids`. `GeoLocationMention`: a text in its context (text, country,
-  level, parent code) and the location it resolved to. `GeoLocationAnswer`: one row per
-  Nominatim URL with its full result list. Kind, level, status and verdict read as
-  enums. `LocationLevel` and `Verdict` are defined in `models/resolution_vocabulary.py`,
-  which imports nothing from `simpl_core.services`, so importing `models.geo` never
-  loads the services; `location_rules` and `vocabulary` re-export them as before.
-- `seed_iso_locations` (command `simpl_core geo_seed`, run once by hand after the
-  migration): every pycountry country (alpha-3) and ISO 3166-2 subdivision, each under
-  its parent. It inserts what is missing and never touches a row it finds.
+- A location is geography (a country, a region, a town); a company's site is a place, which
+  these tables do not hold. `GeoLocation`: a country, region, province, town, metro area or
+  group, with its ISO code and `ancestor_ids`. `GeoLocationKey`: one row per provider's id
+  of a location, `namespace:value` as the link store's `is` keys (`osm:R43534`,
+  `wikidata:Q100041`, `iso3166:IT-MO`), one location per id and kind (a city that is its
+  own region shares the region's Wikidata item). A location is found by it, so a new
+  provider needs no column. `GeoLocationMention`: a text in its context (text, country,
+  level, parent code, and `key`, a provider's id in the same form when the source gives
+  one) and the location it resolved to. `GeoLocationAnswer`: one row per Nominatim URL with
+  its full result list. Kind, level, status and verdict read as enums. `LocationLevel` and
+  `Verdict` are defined in `models/resolution_vocabulary.py`, which imports nothing from
+  `simpl_core.services`, so importing `models.geo` never loads the services;
+  `location_rules` and `vocabulary` re-export them as before.
+- `seed_iso_locations` (command `simpl_core geo_seed`, run by hand after the migrations):
+  every pycountry country (alpha-3) and ISO 3166-2 subdivision, each under its parent,
+  with no `ancestor_ids`: the location lane writes every list from the seed's links. It
+  inserts what is missing and never touches a row it finds. It writes each row's ISO key
+  (`iso3166:IT-45`) too, to a row found without one as well: the lane finds a level by it.
 - `copy_chunk` copies the next rows of `geolocation.locations` by id, same ids, with the
   context a writer would pass (`mention_context`: the companies' most common city and
   country at level town, else the old string at level any); a row already copied is
@@ -4234,6 +4244,182 @@ ranked = await rank_chunk(session, countries=countries, size=1000)  # RankedChun
   sorts the backlog. It reads waiting copied mentions with no rank on the queue index
   and writes in one transaction; a ranked mention leaves that range, so a stopped run
   resumes with no cursor. `ranked == 0` means the backlog is ranked.
+
+### A location's links and its projection (location resolution, ENG-1562)
+
+```python
+from simpl_core.services.dedup.resolution.location_answers import (
+    city_search_url, link_from_city_search,
+)
+from simpl_core.services.geo.location_projection import (
+    answer_mention, place_answer, project_ancestors, rebuild_ancestors, seed_links,
+    seed_size, waiting_for_ancestors,
+)
+
+# A suburb-kind result: its city's second search, read (None when no town fits).
+city = link_from_city_search(city_results, suburb) if city_search_url(suburb) else None
+placed = await place_answer(session, answer=link, query_url=url, now=now, city=city, city_url=...)
+# commit, stage placed.links, then in a second transaction:
+await answer_mention(session, mention_id, placed, now=now)
+await project_ancestors(db, links, ids, at=today)  # after the compactor folded them
+batch = await rebuild_ancestors(db, links, after=last_id, limit=500, at=today)
+# RebuiltAncestors(checked, changed, last_id): the daily rebuild, a batch at a time
+```
+
+- Links (`location_links`): `is` for `osm:R43534`, `wikidata:Q100041`, `iso3166:IT-45`;
+  `part_of` with `lies_in` to the next level up; `same` for two rows an answer shows to be
+  one location (below); `names` for the location's other names (the answer's own name,
+  `name`, `name:<ISO 639>` with at most a script or region subtag, alternative, official,
+  former, local and international names), never another `name:` tag (`name:right`, a
+  pronunciation, a prefix), a short name, a code or the mention's text. All `key` origin,
+  so trusted.
+- `place_answer` finds or creates the rows an answer names and returns the links; it does
+  not touch the mention. It looks all the ids of an answer and the levels of its address up
+  in `geo.location_keys` in one query. A location is found by its Wikidata item, then its
+  OpenStreetMap object, among the rows of its kind, else created in its deepest ISO level,
+  never moved after. Every id of the answer is written with the row, in its transaction, a
+  second OpenStreetMap object included, so that object finds the row by itself later; a
+  second Wikidata id is not (below). A town is stored under its own address's name for its
+  kind ("Greater London"). A suburb-kind result lies in the city of its second search
+  (`city_search_url`: the city its address names, as a town field, inside the suburb's
+  first-level subdivision; `link_from_city_search`: one town of that name there), placed
+  first from its own answer; with none (a council area, same-name cities, a city-state
+  whose search returns its boroughs) it lies in its own deepest level. No city is made from
+  an address name. An area or a code is its seeded level, which takes the answer's English
+  name and ids.
+- When the ids of one answer name two rows of one kind, it gives a `same` link from the
+  other row to the one to keep: the row with an ISO code, else the row the answer lands on;
+  none between two rows that each hold their own Wikidata id (below). Nothing else happens:
+  no id moves, no row is joined, and the same answer read again gives the same link. The
+  confirm flow, which reads `same` as a merge, leaves locations out.
+- A location keeps its first Wikidata id. An answer that lands on a row by its
+  OpenStreetMap object and gives another item gets that item no key and no `is` link: with
+  them, every answer of the town the item belongs to would land here. Its object is saved.
+  Two rows with different Wikidata ids are not shown to be one: no `same` link, and an
+  object the other row holds gives no `is` link to the row the answer lands on. Either is a
+  conflict: a warning (`location_projection.wikidata_conflict`: the location, the ids held,
+  the id given, the search URL), and the search in `PlacedMention.id_conflicts`.
+- Crash safety: the lane places, commits, stages the links, then `answer_mention`. A
+  failure in between leaves the mention `asked`; placing its stored answer again finds
+  the same rows by their ids and stages the same links. No case and no change
+  feed is written for locations.
+- `ancestor_ids` come only from the compacted links (the roll-up walk, nearest first),
+  the seeded levels' too: `seed_links` gives the seed's links (each code `is` its row,
+  each row lies in its parent) and `seed_size` the seed's row count, for the lane to
+  stage them. `project_ancestors` over `waiting_for_ancestors(after=, limit=)` writes a
+  row with no list yet, walked by id past a row whose links never came.
+  `rebuild_ancestors(after=, limit=)` is the daily rebuild: every row of a batch built
+  again, only changed lists written, so an ended `lies_in` link, a group added later or
+  a level folded after a row's list reach that row. A row with no `lies_in` link of its
+  own in the link store (live or ended) keeps its list: its links are not folded yet.
+  Both take the database, not a session: they read rows in one short session, read the
+  link store (Lance on Cloud Storage, seconds a batch) with no session open, and write in
+  a second short session, so no transaction sits idle across those reads. Call them
+  outside any session of your own.
+
+### The location lane (location resolution, ENG-1562)
+
+```python
+from simpl_core.services.geo.location_lane import LocationLane, MECHANISMS, SEGMENT
+
+lane = LocationLane(db, store)            # sweeps' positions in resolution.relay_cursor
+                                          # max_asked=300_000: the cap on asked mentions
+run = await lane.run(now=now, run_id=run_id)
+run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, asked,
+            # answered, failed, broken, expired, waiting, held, unranked, same_links,
+            # id_conflicts, projected, ancestors_checked, ancestors_changed,
+            # answers_stored, busy
+```
+
+- One more lane of entity resolution: its own lease (`lanes.LOCATION_LANE_RESOURCE`) and
+  staging dataset (`lanes.StagedLocationLinks`, `er_location_links_staging`), which the
+  compactor folds with the case shards'. No cases and no change feed for locations.
+- Each step has its own switch, segment `location`, off until moved on (no shadow):
+  `location.copy`, `.placeholders`, `.identifiers`, `.rules`, `.known_answers`, `.ask`,
+  `.answers`, `.second_search`, `.place`, `.ancestors` (`MECHANISMS`).
+- `.identifiers` reads the mention's `key` first: when `geo.location_keys` holds it
+  (`location_projection.location_of_key`), the mention is that location with no search,
+  whatever its text, and `trace` says `step: identifiers` and the `key`. A mention of
+  level `town` accepts only a town: when only a region or another kind holds the id (a
+  city that is its own region, its town not stored yet), the key does not answer it and
+  the search does. Level `any` takes the most specific location with the id. A `key` that
+  does not answer changes nothing and is not saved once a search resolves the mention.
+  Then a text that is an ISO 3166-2 code.
+- `same_links` in the run line: the pairs of rows an answer's ids showed to be one location
+  in that run, each once; a pair read again in a later run counts there again.
+  `id_conflicts`: the answers placed in that run whose ids name locations with different
+  Wikidata ids, each answer once however many mentions it answers.
+- The queue (`next_mentions`): new mentions (no rank), then due retries, then the backlog
+  by rank, each read in `location_mentions_queue_idx`'s order. The first read leaves out
+  the night copy's mentions (source `copy`) with no rank yet, null-safe (`source is
+  distinct from 'copy'`), so they never hold back new mentions; it reads each unranked
+  copy's row to check its source, so it is cheap only while they are few (the night copy
+  ranks right after copying). One outstanding search per mention: `query_url` with
+  `status = 'asked'`, exactly as `query_url()`, `town_search_url()` or
+  `city_search_url()` built it (the fleet's key), written over by a street's town search
+  or a suburb's city search; `trace` keeps `searches`. A no-match fails the mention,
+  asked again 30 days after the answer that decided it was fetched (not after the lane read
+  it), so mentions sharing a search are due together and one fetch serves them; 3 searches
+  at most, each counted once, a known answer's included. A due retry is `asked` with its
+  `next_attempt_at` kept: an answer counts for an asked mention only if `next_attempt_at`
+  is null or the answer's `fetched_at` is at or after it (the fleet seeds by the same
+  rule). A no-match already older than 30 days makes its mention due at once, and never
+  counts for it again. The night copy's backlog (source `copy`) is asked only once it has
+  its rank (the fleet seeds an unranked asked mention as new), a known answer's second
+  search included. The lane's own copies are new mentions.
+- The answers read (`location.answers`): the asked mentions whose search has an answer
+  that counts, at most a batch, in `query_url, id` order, each looking its own answer up
+  by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
+  (simpl_api migration 20261221180000) and the answers' primary key. With fewer than a
+  batch answered it walks every asked mention: 2.6-3.2 s at 315,000 asked and 700,000
+  answers, 3.0-4.0 s at 1.39M answers, 31-72 ms at 3,000 asked (scratch Postgres 15,
+  3.15M mentions, 2026-12-21); the plain join it replaced took 17 s there and 34-108 s
+  in an earlier measurement.
+- An ask that never comes back gives up (`ASK_EXPIRES`, 7 days): an asked mention with
+  no answer that counts 7 days after it was asked (the fleet refused its URL, or a
+  retry's re-fetched answer failed to extract) is `failed` with the reason `GAVE_UP`
+  (`no answer 7 days after it was asked`), named in a `location_lane.ask_expired`
+  warning, counted in `expired` and `failed`, and asked again by the no-match rule, 30
+  days from the lane's time, no attempt counted (its ask counted one). When it was asked
+  is its `updated_at`, stamped by a trigger on the database's clock, which the read
+  compares with; only the lane writes asked mentions. The answers read finds them in its
+  own walk, a batch of both together, so it costs nothing more; behind
+  `location.answers`, so with that switch off nothing gives up.
+- The cap: no new search once `max_asked` (300,000, two to three days of the fleet's
+  searches) mentions are asked. Each pass counts them once, up to the cap, and asks at
+  most the cap less that count, in the queue's order; the rest are held: left as they
+  were (waiting, or failed and due), no attempt counted, asked by a later pass once the
+  count drops (answers, or asks that gave up). A mention already asked is counted, so
+  its second search (a street's town search, a suburb's city search) is never held.
+  `held` in the run line, also counted in `waiting`. While the cap holds, the held
+  mentions fill the queue's head every pass, so those behind them wait too.
+- A mention that raises while it is read, asked, placed or answered does not stop the
+  run: it is `failed` with the reason (`error while placing its answer: ValueError`), named
+  in a `location_lane.mention_broken` warning, counted in `failed` and `broken`, and asked
+  again by the no-match rules above. Only errors of its own values count so: a value no
+  reader takes, or a row the database refuses (SQLSTATE classes 22, 23, 54). Any other
+  database error, a row store error, or a step in which every mention raised, 20 different
+  places or more (`ALL_BROKEN`), fails the run and leaves its mentions as they were.
+- The seed's links (`location_projection.seed_links`) are staged before any town is
+  placed, whenever `.place` or `.ancestors` is on: once, and again when the seed holds
+  more rows than when they were last staged (`location_lane_seed_links` in
+  `relay_cursor`). Staged again, each is the same key, so the compactor folds it into the
+  link already held; the count only spares rewriting ~10,300 rows every run.
+- The ancestors step, after projecting rows with no list yet, runs the daily rebuild
+  (`location_projection.rebuild_ancestors`): once a UTC day, every row by id, at most
+  `rebuilt_per_run` (default 20,000) a run, writing only the lists that changed; a pass
+  a run stopped goes on in the next (`location_lane_rebuild`,
+  `location_lane_rebuild_day` in `relay_cursor`).
+- `mention_copy.copy_missing` copies rows with no mention, as source `location_lane`, a
+  window at a time, at most 3,000 rows an insert; the night copy's resume point reads
+  only `copy`. While the night copy walks, the lane copies only rows at or below its
+  resume point; once the lane sees the walk at the table's end
+  (`mention_copy.copy_reached_end`), every row, which it keeps in `relay_cursor`
+  (`location_lane_night_copy_done`).
+- The copy sweep's, the ancestor walk's and the daily rebuild's positions live in
+  `resolution.relay_cursor` (`location_lane_copy`, `location_lane_ancestors`,
+  `location_lane_rebuild`: an id's first 60 bits), so a fresh process goes on where the
+  last run stopped.
 
 ### Email word lists
 
@@ -10122,12 +10308,16 @@ positions=…, source=…, today=None)` writes those positions; it never commits
   on a key they share.
 - **Experience:** one `sales.lead_experience` row per position the lead does not have yet
   (`LeadRepository.add_experience_if_absent`, which returns the row found or written,
-  `ExperienceRow(id, inserted)`).
+  `ExperienceRow(id, inserted, ended)`). A row already there with no end date takes the
+  position's (`ended`): a newer read shows the person has left that role. An end date already
+  stored never changes, a role is never reopened, and one the same answer lists both held
+  and ended is held. The caller's login needs
+  `UPDATE (end_date)` on the table.
 - **Current employer:** when the positions held on `today` name exactly one company, it
   fills `sales.lead.company_id` if that is NULL, and then the company of each of the
   lead's connections that has none. A lead with another company keeps it.
 - **Result:** `PositionsWritten` (`outcome`, `companies`, `skipped`, `experience_added`,
-  `experience_ids` (the rows of the positions with an id, written or already there; bigint
+  `experience_ended`, `experience_ids` (the rows of the positions with an id, written or already there; bigint
   ids), `current_employer_id`, `lead_company_filled`, `connections_filled`).
 ### Who may run a request, and what is kept
 
