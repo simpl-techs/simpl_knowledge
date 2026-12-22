@@ -5470,13 +5470,21 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   per unit (`CompanyReads.unit_writers`, `PlanWriter.writing_identities(company)`): of
   those, the ones on the unit's ICP (assigned to it with that ICP's Autopilot on, as the
   autopilot's eligibility reads it; owning the ICP is not working it; or an identity lent
-  for it) write anyone at the company; any other writes only the people it already
-  invited or wrote to there (a send, or a message in the thread, on its connection to a
-  named person, claimed or handed back; a like is not one; `PlanContext.writes_only_to`,
-  refused otherwise with `identity_not_available`). A unit with no ICP keeps every writer, and
-  the dossier's `sends_on_its_own` follows the unit's set. The dossier lists every identity of
-  the customer, flagged (`IdentityView.sends_on_its_own`): a thread it wrote keeps its
-  ref, and its extension still reads and searches. Until 2026-12-14 only identities with
+  for it) write anyone at the company; any other writes only the people who wrote back to
+  it there (a reply event on its connection to a named person, claimed or handed back, or
+  a message of theirs in the thread; its own invitation, accepted or not, and its
+  unanswered messages keep nobody since 2026-12-22; `PlanContext.writes_only_to`,
+  refused otherwise with `identity_not_available`). A unit with no ICP keeps every writer.
+  Since 2026-12-22 the plan sees only those sellers and the ones assigned to the ICP whose
+  Autopilot for it is off (`CompanyReads.unit_sellers`): the dossier lists them alone
+  (`PlanningDossier.identities`; `IdentityView.sends_on_its_own` is false for one whose
+  Autopilot is off, for the ICP or for all), a thread another colleague wrote shows as somebody outside the plan's,
+  and only their LinkedIn connections and pending invitations count
+  (`UnitFacts.linkedin_connections`, `person.connected_on_linkedin`,
+  `person.days_since_invitation`), so a seller on the ICP may invite a person a seller off
+  it invited who never wrote back. A person who removed any identity of the customer is
+  still invited by nobody (`UnitFacts.linkedin_removed`). The reads of people and profiles
+  keep every seat of the customer. Until 2026-12-14 only identities with
   `auto_approval.enabled` true also wrote, so a seller who approves by hand got no plans.
   It follows the child read: it
   lands when the read is `ready` (recording the read it landed on in `osint_child_id`,
@@ -5502,7 +5510,7 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   its seller, and the walk sends its queued moves when the extension is back. A LinkedIn
   message goes only to a connection of the identity that writes it: a person in its own
   network (`sales.connection`) or who accepted its invitation (`person.connected_on_linkedin`
-  is whether any identity of the customer is, the `message` row's condition), unless they
+  is whether any seller the unit's plan sees is, the `message` row's condition), unless they
   removed it since: LinkedIn refused a message to them as a non-connection after every sign
   of the connection (`UnitFacts.linkedin_removed`, `PersonView.linkedin_removed`). No
   identity invites a person who removed one (`StepBlock.CONNECTION_REMOVED`). The check
