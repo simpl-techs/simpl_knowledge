@@ -12,6 +12,7 @@ A SKILL.md already identical on main is a no-op.
 --no-publish only applies the files to the checkout (tests, local dry runs).
 
 Run from GitHub Actions with GITHUB_TOKEN (read PR labels for the merge commit).
+Publishing runs only from the library's main: see PUBLISH_REF.
 """
 from __future__ import annotations
 
@@ -262,6 +263,13 @@ def publish(args: argparse.Namespace, labels: set[str]) -> None:
     raise SystemExit(f"Could not push to simpl_knowledge main after {PUBLISH_ATTEMPTS} attempts")
 
 
+#: The one ref a library publishes from. A manual run can start from any branch, and this
+#: repository is public: a branch's SKILL.md is text no merged pull request covers. The check
+#: is here and not only in each library's workflow, because every run checks this script out
+#: fresh, while a manual run uses the workflow file of the branch it starts from.
+PUBLISH_REF = "refs/heads/main"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--library-root", type=Path, required=True)
@@ -275,6 +283,10 @@ def main() -> None:
         help="Only write the files into the checkout: no validate, commit or push",
     )
     args = ap.parse_args()
+
+    ref = os.environ.get("GITHUB_REF")
+    if not args.no_publish and ref != PUBLISH_REF:
+        raise SystemExit(f"{args.repo_name}: run from {ref}, but only {PUBLISH_REF} publishes; nothing published")
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
