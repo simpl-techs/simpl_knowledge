@@ -11524,10 +11524,20 @@ on its rerun. Import `from simpl_core.testing import FakeClock, wait_until`:
 `FakeClock(start=...)` has `now()`, `monotonic()`, `advance(seconds)` and an async
 `sleep(seconds)` that only moves the clock; pass those to the code under test where it
 would read `datetime.now`, `time.monotonic` or `asyncio.sleep`. `await wait_until(check,
-seconds=5.0)` polls an async `check()` until it returns a truthy value and returns it,
+seconds=30.0)` polls an async `check()` until it returns a truthy value and returns it,
 for work done in the background; `seconds` only bounds the wait (`TimeoutError`). In
 simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
 `FakeClock`.
+
+**Time limits in tests (`simpl_core.testing.time_limits`), for every repo.** A limit such as
+`asyncio.wait_for(started.wait(), timeout=2)` only stops a test that would never end, but a
+busy CI machine can reach it first. With `short_time_limits_refused = true` in the repo's
+pytest settings (off by default), a test file that sets one under 10 s with
+`asyncio.wait_for`, `asyncio.timeout` or `wait_until` fails, with its lines. Use 30: a
+passing test takes no longer. A limit the test expects to run out may be short, inside
+`pytest.raises(TimeoutError)`. simpl_core's test plugin loads the check; a repo that does
+not use that plugin puts `pytest_plugins = ["simpl_core.testing.time_limits"]` in its top
+`conftest.py`.
 
 **simpl_core's test database and fakes (`simpl_core.testing`), for a repo's tests.** Import
 the names from `simpl_core.testing`, never from simpl_core's `tests/` folder:
