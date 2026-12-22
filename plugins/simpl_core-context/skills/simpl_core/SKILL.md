@@ -10122,12 +10122,16 @@ positions=…, source=…, today=None)` writes those positions; it never commits
   on a key they share.
 - **Experience:** one `sales.lead_experience` row per position the lead does not have yet
   (`LeadRepository.add_experience_if_absent`, which returns the row found or written,
-  `ExperienceRow(id, inserted)`).
+  `ExperienceRow(id, inserted, ended)`). A row already there with no end date takes the
+  position's (`ended`): a newer read shows the person has left that role. An end date already
+  stored never changes, a role is never reopened, and one the same answer lists both held
+  and ended is held. The caller's login needs
+  `UPDATE (end_date)` on the table.
 - **Current employer:** when the positions held on `today` name exactly one company, it
   fills `sales.lead.company_id` if that is NULL, and then the company of each of the
   lead's connections that has none. A lead with another company keeps it.
 - **Result:** `PositionsWritten` (`outcome`, `companies`, `skipped`, `experience_added`,
-  `experience_ids` (the rows of the positions with an id, written or already there; bigint
+  `experience_ended`, `experience_ids` (the rows of the positions with an id, written or already there; bigint
   ids), `current_employer_id`, `lead_company_filled`, `connections_filled`).
 ### Who may run a request, and what is kept
 
