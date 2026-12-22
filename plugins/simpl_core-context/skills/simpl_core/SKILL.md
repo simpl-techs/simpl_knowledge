@@ -4762,11 +4762,14 @@ sale. Email sync creates leads only on a thread a connection already holds, for
 people at the lead's own company (`services/email/thread_people.py`), and for a
 lead's colleague who writes the seller a new thread
 (`services/email/colleague_connection.py`, Raff 2026-12-11). That second case is a
-person writing from the company's own domain (never a mail provider's, a team inbox
-or a machine), on a company where the seller has an open sale (`POSITIVE_CATEGORIES`)
-with a lead they wrote to (`ConversationThreadRepository.find_written_connection_at_company`),
-never at a company the team holds as a Customer nor for a person the team holds in
-Non sales. It opens the seller's connection to that person: Connected (they wrote
+person writing to the seller (an address of the seller's in To, not only in Cc) from
+the company's own domain (never a mail provider's, a team inbox or a machine; the
+address must match the company by `company_address.match_by_domain` or be on the
+written lead's own mail domain, whatever company the sender's lead is filed at), on a
+company where the seller has an open sale (`POSITIVE_CATEGORIES`) with a lead they
+wrote to (`ConversationThreadRepository.find_written_connection_at_company`), never at
+a company the team holds as a Customer, for a person the team holds in Non sales, nor
+on a thread a teammate's conversation already holds (two users can read one mailbox). It opens the seller's connection to that person: Connected (they wrote
 first, as the backfill's `connection_category`), origin `conversation`, the written
 lead's ICP, status-history reason `colleague_wrote_new_thread:<ulc id>`. The
 connection's `lead_claimed` is closed in the same transaction, so the person's own
