@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   sync:
+    # A manual run can start from any branch. Only main holds text that a merged pull
+    # request covers, and what this job publishes is public.
+    if: github.ref == 'refs/heads/main'
     # SimpL's own spot VMs (n2d-standard-2, simpl_devops runners/): GitHub's hosted
     # runners are refused while the organization's Actions billing is blocked.
     # Back to GitHub's runners: ubuntu-latest.
