@@ -5123,7 +5123,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `pool_scope.daily_plan_budget` is dropped (`20261207210000`).
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
-    advisory lock and counts the first plans written today and those a claim holds, and
+    advisory lock and counts the first plans written today and those a claim holds, adds the
+    customers whose seats have no people searches left for one more (`out_of_searches`), and
     passes the customers with none left to `StrategyReviewRepository.claim_due(
     first_plans_wait=)`, which leaves their never-planned, unclaimed units waiting (no
     research, no defer). Runs at the same time never claim past a budget between them.
@@ -5303,10 +5304,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   the turn runs with a searcher (`run_planning(..., searcher=TurnPeopleSearch(operations=
   DatabaseLinkedInOperations(db)))`, `planner_tools.TurnPeopleSearch`, wait 2 minutes). It
   reserves one `people_search` of the turn's three and searches at once on one of the
-  customer's seats (`ProfileReads.search_seat`: one the extension proxy has online now first,
+  customer's seats with people searches left today (`ProfileReads.search_seat`: one the
+  extension proxy has online now first,
   by the check its admission refuses an `extension_offline` search with
   (`extension_proxy.research_seat_online` under the active runtime config's
   `presence_stale_seconds`);
+  then one with `SEARCHES_PER_FIRST_PLAN` searches left, so a search is not cut short;
   then the one whose `company_people_api` / `company_people` / `company_people_search`
   pacing slot frees up soonest; then the one running the fewest searches; seats still equal
   in an order the unit sets, so turns at once spread over the seats) through
@@ -6223,24 +6226,50 @@ UI action `createInstantRepost` (flagship-web), not the voyager API. `post_comme
 `post_repost` set `redispatch: false` (never handed to an extension twice); one that times
 out fails as `outcome_unknown`, never retried.
 
-**One count of a seat's profile views** (`repositories.extension_proxy.seat_views`, extension plan
+**A seat's daily limits, held where each request is written**
+(`repositories.extension_proxy.seat_daily_limits`): a `DailyLimit` is one kind of LinkedIn
+request a seat makes a limited number of a UTC day, and
+`ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
+call) refuses one past it, nothing written, so a new caller needs no check of its own. The
+caller gets `LinkedInOperationError` (not retryable) with the limit's `code`:
+
+| Limit | Operations | A day | `code` |
+|---|---|---|---|
+| `PROFILE_VIEWS` | `profile_positions` | `view_daily_limit` | `seat_views_spent` (`SEAT_VIEWS_SPENT`) |
+| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (100) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
+| `REACTIONS`, `COMMENTS`, `REPOSTS` | `post_reaction`, `post_comment`, `post_repost` | `reaction_`, `comment_`, `repost_daily_limit` | `seat_reactions_spent`, `seat_comments_spent`, `seat_reposts_spent` |
+
+`spent_today(session, user_id, limit, now=)` returns `SeatSpend(limit, spent)` (`.left`):
+every source's requests of the kind today, whatever came of them. To spend one outside
+`admit_request`, hold `lock_daily_limit(session, user_id, limit)` (a transaction advisory
+lock) from the count to the commit. A new LinkedIn operation that needs a limit joins
+`DAILY_LIMIT_OF` through its `DailyLimit`. Research's people searches are written in SQL,
+which holds the same 100 (`extension_proxy.research_search_seat_refusal`, migration
+`20261222150100`) before the policy's own smaller number.
+**A search refused for the day says nothing about the company**
+(`search_batches.connection_lost` is true for it): `ProfileReads.search_seat` leaves out the
+seats with none left (`people_searches_made`), so another seat of the customer searches.
+First plans wait, unclaimed and not overdue, as with a spent first-plan budget
+(`ProfileReads.out_of_searches`): while the customer's online seats have fewer than
+`SEARCHES_PER_FIRST_PLAN` (5) searches left for each first plan already claimed and one more,
+and, once a seat ran out, until one with searches left is online (at most to the end of the
+next UTC day). `FirstPlanBudget.out_of_searches` says it of a customer: its due first plans
+are then not overdue, whatever `claim_room` says. Re-plans, replies and acceptances never wait. A referral's colleague search
+(`LinkedInProfileSearcher`) refused for the day is due again every 15 minutes, not counted as
+a failure.
+
+**One count of a seat's profile views** (`repositories.extension_proxy.seat_daily_limits`, extension plan
 X8, Q17 (a); the review of simpl_core#549, I1): every profile a seller's extension opens is a
 `profile_positions` proxy request, whoever asked (light-move views, employment checks,
 simpl_flow's fresh profiles, research's seat reads), and they all spend the one
-`view_daily_limit`. `seat_views_today(session, user_id, now=)` returns `SeatViews(limit,
-spent)` (`.left`): the seat's `profile_positions` requests since the start of the UTC day,
+`view_daily_limit`. `spent_today(session, user_id, PROFILE_VIEWS, now=)` counts the seat's `profile_positions` requests since the start of the UTC day,
 any `source_type`, plus a light-move view claimed (`RUNNING`) whose request is not written
 yet, once (`extension_proxy.seat_profile_views_since`, an owner-rights function that returns
 a number; `research_read_repository.seat_profile_views_since(session, user_id, since)`;
 partial index `extension_proxy_request_profile_views_idx`, migration `20261119150100`).
 `LightMoveQueue.done_today` is not added: it would count light-move views twice.
-**The limit is kept where a view is written, so a new caller needs no check of its own:**
-`ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
-call) refuses a `profile_positions` request past it, and `fetch_profile_positions` then
-raises `LinkedInOperationError(code=SEAT_VIEWS_SPENT)` (`"seat_views_spent"`, not
-retryable), nothing written; research's admission refuses it inside its function. Both hold
-`lock_seat_views(session, user_id)` (a transaction advisory lock) from the count to the
-commit, as the light-move executor does for its claim, which counts once, as its request.
+Research's admission refuses a view past the limit inside its function, under the same lock;
+a light move's claim, taken under it too, counts once, as its request.
 **A caller that needs to know where the person works, not the view, never opens the profile
 itself: it asks the research API.** `services.strategy.profile_read_requests.
 ProfileReadRequests(db.session_scope, OsintRequests(...)).read(lead_id, user_id=,
