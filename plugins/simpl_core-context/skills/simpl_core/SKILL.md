@@ -4193,8 +4193,18 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   `link_from_town_search`), another town bearing the searched name under a different
   subdivision makes the link `several`, at the deepest ISO level the namesakes share
   ("Springfield" in the US: the US), unless the first leads by `DOMINANCE` (0.10) on
-  Nominatim's `importance` (San Diego, California stays). Namesakes in two countries give
-  a `several` link with no code. A region name counts only namesakes inside the region;
+  Nominatim's `importance` (San Diego, California stays). Towns whose main name is the text
+  (`name`, `official_name`, in any language, and the `_place_` ones) come before a town that
+  only also goes by it (`alt_name`, `short_name`, `loc_name`, ...), which is no
+  namesake either: "Frisco" in the US is Frisco, Texas, not San Francisco. A short form,
+  one or more whole words of the town's own main name, is no nickname: "Newcastle" stays
+  Newcastle upon Tyne beside a village called Newcastle, by `importance`. Nor is a former
+  name (`old_name`, in any language, without years): "Aurangabad" stays Chhatrapati
+  Sambhajinagar. With none, or when the first town leads the first of them by
+  `NICKNAME_MARGIN` (0.30) or more ("Baroda" stays Vadodara, whose `alt_name` it is), every
+  town bearing the text counts. `link_from_country_answer` makes no such difference: a
+  capital may bear its country's name only so. Namesakes in two countries give a `several`
+  link with no code. A region name counts only namesakes inside the region;
   the second search after a street counts only towns no ISO code of the street contradicts
   (none: the street's deepest level). `link_from_country_answer` is never `several`: cities
   of a country's name with no clear first give the country.
@@ -4392,6 +4402,13 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   counts for it again. The night copy's backlog (source `copy`) is asked only once it has
   its rank (the fleet seeds an unranked asked mention as new), a known answer's second
   search included. The lane's own copies are new mentions.
+- A copied mention left `several` by its first search ("Dover" in the US) takes the town
+  its old `geolocation.locations` row confirms (`services/geo/old_place.py`, which says
+  when to delete it): the old place's `display_name` must hold the town with every level
+  the answer gives it, after a street or building the old text (`raw_text`) wrote. The
+  verdict is `is`, and `trace` says `picked_by: old_row` and the `old_place`. An old text
+  that is only the town is no evidence, and a mention with no `raw_text` (a new one) reads
+  no old row. One read by primary key for each such mention.
 - The answers read (`location.answers`): the asked mentions whose search has an answer
   that counts, at most a batch, in `query_url, id` order, each looking its own answer up
   by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
