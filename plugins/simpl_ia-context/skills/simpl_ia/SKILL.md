@@ -38,6 +38,7 @@ Install extras only when needed:
 
 ```bash
 poetry add "simpl-ia[embedding-vector] @ git+https://github.com/simpl-techs/simpl_ia.git@main"
+poetry add "simpl-ia[token-counting] @ git+https://github.com/simpl-techs/simpl_ia.git@main"  # transformers (a Hugging Face tokenizer), no torch
 poetry add "simpl-ia[ml] @ git+https://github.com/simpl-techs/simpl_ia.git@main"
 poetry add "simpl-ia[agents] @ git+https://github.com/simpl-techs/simpl_ia.git@main"
 poetry add "simpl-ia[chunking-chonkie] @ git+https://github.com/simpl-techs/simpl_ia.git@main"
