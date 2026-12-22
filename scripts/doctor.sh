@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Verify detected agents against the authenticated cache; nonzero means incomplete.
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 DOCTOR_SCRIPTS_DIR="$SCRIPT_DIR" node - <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,7 +26,9 @@ function exists(file) { return fs.existsSync(file); }
 function json(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
 function command(name) {
   return (process.env.PATH || '').split(path.delimiter).some((dir) => {
-    try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); return true; } catch { return false; }
+    if (!dir || !path.isAbsolute(dir)) return false;
+    const candidate = path.join(dir, name);
+    try { fs.accessSync(candidate, fs.constants.X_OK); return fs.statSync(candidate).isFile(); } catch { return false; }
   });
 }
 function matches(a, b) { return exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b)); }

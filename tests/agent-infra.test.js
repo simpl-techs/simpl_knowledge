@@ -847,18 +847,31 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     const localAgy = path.join(f.home, '.local/bin/agy');
     write(localAgy, '#!/usr/bin/env sh\necho "1.5.20"\n');
     fs.chmodSync(localAgy, 0o755);
-    const repoCwd = path.join(f.temp, 'untrusted-repo');
-    const relAgy = path.join(repoCwd, 'agy');
-    write(relAgy, '#!/usr/bin/env sh\necho "9.9.9"\n');
-    fs.chmodSync(relAgy, 0o755);
 
-    const envWithDotPath = { ...f.env, PATH: `.:${f.env.PATH}` };
-    const boot = run(f, 'bash', [path.join(root, 'scripts/team-bootstrap.sh')], { cwd: repoCwd, env: envWithDotPath });
+    // 1. Off-PATH ~/.local/bin/agy detection via team-bootstrap.sh, doctor.sh, and unforced sync.
+    const boot = bootstrap(f);
     succeeds(boot);
     assert.match(boot.stdout, /Antigravity detected/);
     assert.match(boot.stdout, /PreToolUse simpl-checks pre-push omitted on agy 1\.5\.20/);
     const hooksPath = path.join(f.home, '.gemini/config/plugins/simpl-knowledge/hooks.json');
     assert.equal(JSON.parse(fs.readFileSync(hooksPath, 'utf8'))['simpl-checks-pre-push'], undefined);
+    const unforced = syncAntigravity(f);
+    succeeds(unforced);
+    assert.match(unforced.stdout, /pre-push hook omitted on agy 1\.5\.20 < 1\.5\.30/);
+
+    // 2. Relative PATH entry (.) with a fake ./agy in cwd must be ignored by sync and doctor.
+    const repoCwd = path.join(f.temp, 'untrusted-repo');
+    const relAgy = path.join(repoCwd, 'agy');
+    write(relAgy, '#!/usr/bin/env sh\necho "9.9.9"\n');
+    fs.chmodSync(relAgy, 0o755);
+    const envWithDotPath = { ...f.env, PATH: `.:${f.env.PATH}` };
+    const dotSync = run(f, process.execPath, [path.join(root, 'scripts/shared-hooks/sync-antigravity-knowledge.js'), f.cache], { cwd: repoCwd, env: envWithDotPath });
+    succeeds(dotSync);
+    assert.match(dotSync.stdout, /pre-push hook omitted on agy 1\.5\.20 < 1\.5\.30/);
+    assert.equal(JSON.parse(fs.readFileSync(hooksPath, 'utf8'))['simpl-checks-pre-push'], undefined);
+    const dotDoctor = run(f, 'bash', [path.join(root, 'scripts/doctor.sh')], { cwd: repoCwd, env: envWithDotPath });
+    succeeds(dotDoctor);
+    assert.match(dotDoctor.stdout, /PreToolUse simpl-checks pre-push omitted on agy 1\.5\.20/);
   });
 
   it('completes concurrent first-time syncs cleanly without conflicts or leftover temp dirs', async () => {
