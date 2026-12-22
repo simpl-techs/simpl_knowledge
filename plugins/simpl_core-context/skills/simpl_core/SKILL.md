@@ -11475,6 +11475,16 @@ for work done in the background; `seconds` only bounds the wait (`TimeoutError`)
 simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
 `FakeClock`.
 
+**Tied rows in tests (`simpl_core.testing`), for every repo.** Postgres returns rows with
+equal sort values in any order, so a test that expects one is flaky. Inside
+`with tied_rows_reversed(tables):` the `select()` statements a session runs return them
+against their sort (newest stored first when it ascends, oldest first when it descends), so
+such a test fails every time; its docstring lists what it does not cover. `tables` is the
+result of `TABLES_SQL`, read once per run on the test database. simpl_core's test plugin
+does this in `db_manager` when the repo's pytest settings say `tied_rows_reversed = true`
+(off by default), except for a test that asks for the `statements_as_written` fixture (a
+query-plan test).
+
 ## Agent memory
 
 Agents opt into memory with a `memory:` policy on the agent definition. An agent with
