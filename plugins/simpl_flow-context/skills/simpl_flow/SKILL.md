@@ -102,8 +102,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   `pg_class.reltuples`): about 220,000 sites and 1,885,000 technology rows, so about
   2.1M index rows, 9.6 a site. Its rows are narrow, so it commits groups of 16 MiB
   (`params.index.commit_bytes`, migration 177; every other kind keeps simpl_core's
-  64 MiB) and runs in 2 GiB (2.5.261): at 1 GiB with 64 MiB groups, the first fill was
-  killed before its first commit (2026-11-06).
+  64 MiB). It runs with 2 CPUs and 4 GiB since 2026-12-22: at 2 GiB the follow pass's
+  page version lookups left no room for a commit, and runs were killed.
 - **Which dataset each search index flow writes, and how, is `row_store.dataset_configs`**
   (simpl_core migration `20261009_row_store_dataset_configs.sql`, seeded by migration
   084; website facts by 170), not deployment parameters. Each kind (`posts`, `landing`,
