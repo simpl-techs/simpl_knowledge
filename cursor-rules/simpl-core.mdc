@@ -5178,6 +5178,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     (`queued_first_touches`, `FirstPlanBudget.queued`). Only a unit's first plan spends it: a
     re-plan, a reply and an acceptance never wait (`models.strategy.review.ANSWERED_AT_ONCE`).
     `pool_scope.daily_plan_budget` is dropped (`20261207210000`).
+  - *What waits on the seats* (`services.strategy.seat_queues`): each run logs, per seat, the
+    invitations and the first and follow-up emails waiting, and whether each channel is open,
+    full (3 days of its daily limit waiting) or off (`strategy.seat_queues`, and
+    `strategy.seat_queues_read` with the counts and the time taken). Nothing is held back on it.
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
     advisory lock and counts the first plans written today and those a claim holds, adds the
