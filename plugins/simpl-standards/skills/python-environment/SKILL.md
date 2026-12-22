@@ -142,6 +142,10 @@ Any change to the project's Python packages requires explicit human approval fir
 
 The agent does not silently mutate `pyproject.toml`, `poetry.lock`, or the installed env. "It's just a small dev tool" is not a reason to skip the ask — installs that look harmless still touch the lockfile and force a re-resolve.
 
+#### Carve-out: moving what the lock file already has
+
+`poetry update --lock <packages>` with the packages a rule names needs no approval: the library fixes `simpl-checks alerts` prints (`change-loop`, *Library alerts*) and a `simpl-*` pin your change needs (`change-loop`, *Before every push*). It installs nothing (`--lock` writes `poetry.lock` alone), and the pull request shows it. Say it in your report. Two things still ask first: a package the lock never had, which a newer release can bring in (`change-loop`, *Library alerts*, says what to do then), and anything that changes `pyproject.toml`.
+
 #### Carve-out: throwaway sandbox env
 
 If the agent needs to try a package, reproduce a behavior, or smoke-test something **without** modifying the project's env, it MAY create a **separate, temporary** Python env outside the project (e.g. `python -m venv /tmp/simpl-sandbox-<short-name>` or a fresh Conda env with a clearly temporary name), install whatever it needs there, do its work, and **delete the env when done**.

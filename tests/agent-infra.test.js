@@ -88,7 +88,15 @@ function run(f, command, args, options = {}) {
 function succeeds(result) { assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}\n${result.error || ''}`); }
 function bootstrap(f, ...args) { return run(f, 'bash', [path.join(root, 'scripts/team-bootstrap.sh'), ...args]); }
 function sync(f) { return run(f, process.execPath, [path.join(root, 'scripts/shared-hooks/sync-codex-knowledge.js'), f.cache]); }
-afterEach(() => { for (const dir of temporary.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+// A refresh started in the background can still be writing there. `maxRetries` is no help: Node 22 lists the folder only once.
+async function remove(dir) {
+  for (let left = 20; ; left -= 1) {
+    try { return fs.rmSync(dir, { recursive: true, force: true }); }
+    catch (error) { if (error.code !== 'ENOTEMPTY' || left === 0) throw error; }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+afterEach(async () => { for (const dir of temporary.splice(0)) await remove(dir); });
 
 describe('team bootstrap', () => {
   it('installs Cursor and Codex from a fresh home and stays idempotent', () => {

@@ -61,6 +61,8 @@ from simpl_core.roi import (
 
 `roi.people_costs` is rebuilt from PAYROLL bank lines via `build_people_costs_from_payroll`: a wage is filed in the month it pays for (`RETRIBUZIONE MESE LUGLIO 2026`) and F24 on Revolut is dropped. A wage is recognised by its beneficiary whether the statement names it (`IACOPO MODICA`) or the Revolut API sync does (`To IACOPO MODICA`); the roster says whose each name is (`PayrollPerson.bank_names`, from `roi.people.bank_names`, read through `WageNames.from_roster`), and a named benefit top-up (`Ricarica Fringe Mia`) is matched on the roster's bank names and person names too. The built-in lists in `payroll.py` only cover the people hired before the roster carried their names and a roster name wins over them, so a new hire's first wage needs a roster row, not a release. `plan_classification` sends every F24 delegation (`is_tax_delegation`) to PAYROLL whatever its vendor decision, so the withholdings and contributions it pays are never counted as spend on top of the reconstructed people cost. For an employee with RAL on the roster, a month that carries a wage costs the gross (RAL / 12) plus employer INPS/INAIL/TFR (`monthly_payroll_cost`), not the net paid: the withholdings leave through F24 on an account we do not ingest. The net only says which months were paid. `PayrollPerson.start` prorates the first month by day, and `inps_relief_monthly` / `inps_relief_months` waive employer INPS for a hiring incentive. From the month of `PayrollPerson.gestione_separata_from` (from `roi.people.gestione_separata_from`; a month counts when its first day is on or after that date, `PayrollPerson.in_gestione_separata(month)`), a director paid through INPS Gestione Separata costs the gross plus the company's two thirds of the Gestione Separata rate (`NORME_2026["aliquota_gestione_separata"]`, 33.72% for 2025-26, to be confirmed by the payroll consultant), with no INAIL, no TFR and no hiring relief: `monthly_payroll_cost(..., gestione_separata=True)`. Benefits (Evinrude, Coverflex) are the amounts actually paid, employees only; an unnamed benefit is shared only among the employees already on the payroll that month (from `PayrollPerson.start`, else the first wage), so a hire carries no cost before their first month; a welfare top-up is spread evenly over the months of its calendar year the person was on the payroll (a mixed "buoni pasto e welfare" line stays in its month). Contractors cost their invoices, one a month whenever they were paid (`contractor_invoice_months`): an invoice is for the month it was paid in unless that month already has a later invoice (by the contractor's own numbering, `34/2025` in the reference); then it is for the nearest earlier month left without one. So the latest invoice paid in a month is that month's, and older ones paid alongside it fill the months before. `calculate_company_cost` stays the business-plan RAL calculator and does not write the ledger. `roi.retro` is the quarter calendar of the one-shot backfill (`quarters_between`, `mondays_between`); who owes it, and from when, is decided by simpl_api from `roi.people_costs` and `roi.time_weeks` (paid months before the weekly survey with no hours), not from a list of names. `roi.people.retro_completed_at` hides it once saved.
 
+What each ROI line holds (`simpl_core.roi.line_breakdown`): `build_dataset` keeps, per row, who and what make up its cost (`InitiativeSnapshot.people_detail`, `vendor_detail`, `time_shares`, month → name → value, and `vendor_movements`, vendor → transaction ids, seats included; transactions need a `vendor` key, the API passes `canonical_vendor`), and the remainders' detail on `RoiDataset`. `line_details` rolls projects into their line as the Timeline groups them (a project whose parent is not a shown line stands alone, unlike `catalog.line_of`). `month_growth` splits the people side into `time_rise` and `pay_rise` and leaves out `left_out` people (paid with no survey in one of the two months); `week_time` compares survey time of two weeks at one rate per person, their cost in the last paid month (`paid_through`), and lists in `unfiled` who filed only one of them. `MONTH_RULE` / `WEEK_RULE` are Luca's thresholds for what stands out (22/12/2026), not targets.
+
 ROI catalog `kind` is `line` (standing) or `project` (time-boxed). `awaiting_review` rows are visible to `created_by` and to anyone with `time_weeks` on that row, until publish/merge/reject. Merge (`recategorize`) remaps every person's time onto a live destination — published or another awaiting proposal (`merged_into`). Close applies to projects (`closed_on`). A proposal carries the proposer's words in `proposal_note`, and `publish` / `recategorize` / `close` stamp `decided_by` and `decided_at` when the caller passes the actor. A project takes its `category`, `lag_profile`, `roi_ranked` and `sort_order` from its line through `catalog.child_defaults(parent, ...)` — never derive them again in a consumer, or a project published under a different line keeps the category of the line it was proposed under. `remap_person_weeks` moves every hour onto the destination; `split_person_weeks(rows, source_id=..., shares=[(dest, pct), ...])` is the same move split across several destinations for one person, and refuses shares that do not add up to 100. `TimeWeekRepository.people_on(initiative_id)` says who filed time on a row, which is what an admin needs before deciding where it goes.
 
 Ledger target: a `roi.attribution_ledger` row names either an `initiative_id` or a `person`, never both (database check). `append_person_split(records, subject_id, people, source)` splits an expense evenly over people. In `build_dataset`, each person's share follows that person's survey hours in the expense's month, as vendor cost on those lines, the same way their wage is spread. A share whose person filed no hours that month follows their nearest month with hours (the earlier one on a tie), still booked in its own month; only a person who never filed hours keeps it in `RoiDataset.undistributed[person]`, so it stays visible.
@@ -103,7 +105,7 @@ Incoming transfers ↔ issued invoices (`simpl_core.roi.issued_invoice_payments`
 
 Self-invoices (`simpl_core.roi.self_invoices`, `roi.self_invoice_xml`, `roi.self_invoice_repository`): `classify(line, facts, italian_invoice_vendors=...)` says whether a bank line (`financials.ledger`, USD included) needs a TD17 (services from abroad), TD18 (goods from the EU) or TD19 (goods already in Italy) self-invoice, with the Guida AdE v1.9 section cited in each rule. The facts about a supplier (`SupplierFacts`: country, what it sells, foreign tax id, address) come from a person, once per vendor (`roi.self_invoice_suppliers`); lines that are no purchase (Revolut exchange/loan/tax/top-up types, spend natura giroconto, stipendi, tasse-contributi) and money in from an unclassified vendor need none; without facts a screened line (`SCREENED_MCCS`, `SCREENED_NATURES` or a foreign currency) is `to_classify` even when the vendor has an Italian SDI invoice (which clears only its unscreened euro lines), and so is a foreign supplier with an Italian VAT number or one already charging Italian VAT. A refund is a credit note (same type, negative amounts). `to_euro` divides by an ECB-style rate the caller picks (which day's rate is an open question for the commercialista), `amounts` and `missing_fields` work on a draft's `DraftFields` (VAT only 4, 5, 10 or 22: `VAT_RATES`; `tax_code` drops spaces and the country prefix from IdCodice, at most 28 characters, never cut). Drafts live in `roi.self_invoices` (`bozza` -> `approvata`, either -> `annullata`; `require_transition`), one open per bank line, one number per year (`NumberTaken`); `move(..., updated_at=)` refuses an approval of a version edited since. `self_invoice_xml.render` builds the FatturaPA 1.2.3 file (FPR12, SimpL as CessionarioCommittente) and `validate` checks it against the official XSD copied into `roi/fatturapa_xsd/` (lxml from the `search` extra, imported inside the function; no download). Nothing here transmits to SDI. `fold_into` also moves a vendor's self-invoice facts. Any Stripe bank line (a payout matched in `roi.stripe_payouts`, the `STRIPE_VENDOR` vendor, or text naming Stripe, `payouts.mentions_stripe`) is no purchase; Stripe's fees are one purchase per month instead (`classify_stripe_fees(MonthFees, facts)`: TD17, but to classify until a person picks the rate on Stripe's facts, `SupplierFacts.vat_rate` / `vat_nature`, 22% or exempt 0% with Natura `N4` (`EXEMPT`, `EXEMPT_NATURE`, `vat_choice_error`; the XML adds Natura and RiferimentoNormativo); a month with VAT on its fees is to classify too; `stripe_fees_taxable`, `stripe_fees_key` / `stripe_fees_month` (ValueError on a malformed key) give the draft id `stripe-fees:2026-09`, `stripe_fees_open_on` the 10th of the next month, `SelfInvoiceSource.STRIPE_FEES`, no ledger id). Duplicates: `transmitted_documents(issued, copies)` merges `IssuedInvoiceRepository.self_billed()` with `SupplierInvoiceRepository.self_billed_copies()` (SimpL's self-invoices delivered back to it; neither import stores them today) by fiscal key. `transmitted_twins(supplier, original_number=, month=, taxable_eur=, transmitted=, own=)` keeps the not-rejected ones of the same supplier (`same_supplier`: tax id with or without prefix, or the plain name): one whose DatiFattureCollegate carry `original_number` is `TwinMatch.DOCUMENT` whenever dated, one linking other invoices is no twin; else within `purchase_window(month)` (the purchase month and the next) `AMOUNT` when it links nothing and the taxable equals, otherwise `PERIOD`. DOCUMENT and AMOUNT block (`twin_reason`), PERIOD only warns (`twin_warning`). `own_transmission(supplier, number=, document_date=, transmitted=)` is the draft itself sent (same number, year and supplier), `number_taken(number, year, transmitted)` a number SDI already has that year. `SelfInvoiceRepository.open_between(start, end)` lists drafts and approved ones by document date, else bank day. Requires API migrations `20261022150000_roi_self_invoices.sql` and `20261023130000_roi_self_invoices_stripe_fees.sql`.
 
-Proposed bank lines (`simpl_core.roi.bank_line_proposals`, `roi.bank_line_proposal_repository`, model `BankLineProposal` in `financials.bank_line_proposals`): movements on an account no feed reads (`financials.accounts.fed_by = 'proposals'`, Banca Sella, `SELLA_BANK`), proposed by an agent (`by="agente:<agent>"`) or the transfer rule (`TRANSFER_RULE`), approved or rejected once by a person (`proposta` -> `approvata` | `rifiutata`; `ProposalAlreadyDecided`, `ProposalNotFound`). `ProposedLine` (kind `f24` | `giroconto` | `altro`, direction, cents, `evidence`, optional `deadline_key` for an F24, `Source`s) is checked by `require_valid_line`. `BankLineProposalRepository.propose(line, by=)` returns `(row, created)` and answers the proposal already standing for the same movement (account, direction, kind, amount, within `TRANSFER_MATCH_DAYS`, not rejected); `approve(id, by=, booked_on=, amount=, note=)` writes in the caller's transaction a `financials.ledger` row (`source_transaction_id = movement_id(id)`, uuid5, never the other leg's id), an outflow's `roi.transactions` line with that uuid as id (F24 counterpart `F24_COUNTERPART`, so people cost, never a supplier), and for an F24 with `deadline_key` a `fatto` confirmation with the total approved for that key; `reject` writes nothing else. `propose_missing_transfers(account)` proposes the inflow of every Revolut line `REVOLUT_TO_SIMPL` since the account opened that no proposal (any state) stands for (`transfers_to_propose`, pure). `balance(account_id)` is the account's ledger sum. Requires API migration `20261029200000_banca_sella_proposed_lines.sql`.
+Proposed bank lines (`simpl_core.roi.bank_line_proposals`, `roi.bank_line_proposal_repository`, model `BankLineProposal` in `financials.bank_line_proposals`): movements on an account no feed reads (`financials.accounts.fed_by = 'proposals'`, Banca Sella, `SELLA_BANK`), proposed by an agent (`by="agente:<agent>"`) or the transfer rule (`TRANSFER_RULE`), approved or rejected once by a person (`proposta` -> `approvata` | `rifiutata`, and `approvata` -> `rifiutata` only through `withdraw_duplicate`; `ProposalAlreadyDecided`, `ProposalNotFound`). `ProposedLine` (kind `f24` | `giroconto` | `altro`, direction, cents, `evidence`, optional `deadline_key` for an F24, `Source`s) is checked by `require_valid_line`. `BankLineProposalRepository.propose(line, by=)` returns `(row, created)` and answers the proposal already standing for the same movement (account, direction, kind, amount, within `TRANSFER_MATCH_DAYS`, not rejected); `approve(id, by=, booked_on=, amount=, note=)` writes in the caller's transaction a `financials.ledger` row (`source_transaction_id = movement_id(id)`, uuid5, never the other leg's id), an outflow's `roi.transactions` line with that uuid as id (F24 counterpart `F24_COUNTERPART`, so people cost, never a supplier), and for an F24 with `deadline_key` a `fatto` confirmation with the total approved for that key; `reject` writes nothing else. One way back, for a duplicate (an approved movement that repeats one a statement brought, e.g. Skilta's two emails for one Sella F24 delegation): `not_in_statement(account_id)` returns the last `period_end` of `financials.bank_statement_import` and the approved proposals no `bank_statement_lines` row stands for whose day an upload covers, at least `TRANSFER_MATCH_DAYS` before its `period_end` (`(None, [])` with no upload); `withdraw_duplicate(id, by=, note=)` (note required and refused when it does not fit after the prefix `duplicate_note` adds with who approved it and when; refused with `ValueError` when no upload covers its day) deletes its ledger row and its `roi.transactions` line (tags, vendor decisions cascade) and sets it `rifiutata` with `transaction_id` null, under `lock_account`; the tax deadline confirmation stays `fatto`. It raises `ProposalNotApproved` unless approved and `ProposalInStatement` when a statement row stands for it. `propose_missing_transfers(account)` proposes the inflow of every Revolut line `REVOLUT_TO_SIMPL` since the account opened that no proposal (any state) stands for (`transfers_to_propose`, pure). `balance(account_id)` is the account's ledger sum. Requires API migration `20261029200000_banca_sella_proposed_lines.sql`.
 
 Banca Sella statements (`simpl_core.roi.sella_statement`, `roi.bank_statement_line_repository`, model `BankStatementLine` in `financials.bank_statement_lines`): `read_sella_statement(raw: bytes)` reads the home banking's "Lista movimenti" CSV (UTF-8 or cp1252; columns `COLUMNS`, Italian amounts, newest first, last line "Saldo al gg/mm/aaaa") into a `SellaStatement` (lines oldest first, `balance`, `balance_on`) or raises `StatementUnreadable` with the reason in Italian. `SellaLine.key` is the operation code + sign + amount (a debit and its fee share the code), stable across exports. `movements_of(lines)` makes `StatementMovement`s: an F24 delegation's rows (same day, same text) become one movement of their sum, a "Giroconti" row a transfer, a fee counterpart `SELLA_FEES`, any other outflow its own description. `standing_for(movements, standing)` (pure, `bank_line_proposals`) finds the proposal already standing for each movement (kind, direction, amount, operation or value day within `TRANSFER_MATCH_DAYS`, nearest first, one each); `BankLineProposalRepository.standing_for_statement(account_id)` lists the open or approved proposals no statement row stands for yet, `record(line, by=)` adds a proposal with no lookalike check (three equal fees are three movements) under `lock_account(account_id)`. `BankStatementLineRepository.known_keys(account_id, keys)` / `add(account_id, lines, proposal_id=, import_id=)` keep each statement row loaded once. Requires API migration `20261103120000_banca_sella_statements.sql`.
 
@@ -4182,13 +4184,15 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
 
 ### The geo schema: models, seed and copy (location resolution, ENG-1562)
 
-Models for simpl_api's `geo` schema (migration `20261217183000_geo_schema.sql`), and the
-two one-off loads that fill it. Nothing reads these tables yet; today's
-`geolocation.locations` stays the place companies point at until the cutover.
+Models for simpl_api's `geo` schema (migrations `20261217183000_geo_schema.sql` and
+`20261221150000_geo_location_keys.sql`), and the two one-off loads that fill it. Nothing
+reads these tables yet; today's `geolocation.locations` stays the place companies point at
+until the cutover.
 
 ```python
 from simpl_core.models.geo import (
-    GeoLocation, GeoLocationAnswer, GeoLocationMention, LocationKind, MentionStatus,
+    GeoLocation, GeoLocationAnswer, GeoLocationKey, GeoLocationMention, LocationKind,
+    MentionStatus,
 )
 from simpl_core.services.geo.mention_copy import (
     active_icp_countries, copy_chunk, copy_resume_point, rank_chunk,
@@ -4202,16 +4206,24 @@ countries = await active_icp_countries(session)  # ISO-3 codes; once per run
 ranked = await rank_chunk(session, countries=countries, size=1000)  # RankedChunk; caller commits
 ```
 
-- `GeoLocation`: a country, region, province, town, metro area or group, with its ISO
-  code and `ancestor_ids`. `GeoLocationMention`: a text in its context (text, country,
-  level, parent code) and the location it resolved to. `GeoLocationAnswer`: one row per
-  Nominatim URL with its full result list. Kind, level, status and verdict read as
-  enums. `LocationLevel` and `Verdict` are defined in `models/resolution_vocabulary.py`,
-  which imports nothing from `simpl_core.services`, so importing `models.geo` never
-  loads the services; `location_rules` and `vocabulary` re-export them as before.
-- `seed_iso_locations` (command `simpl_core geo_seed`, run once by hand after the
-  migration): every pycountry country (alpha-3) and ISO 3166-2 subdivision, each under
-  its parent. It inserts what is missing and never touches a row it finds.
+- A location is geography (a country, a region, a town); a company's site is a place, which
+  these tables do not hold. `GeoLocation`: a country, region, province, town, metro area or
+  group, with its ISO code and `ancestor_ids`. `GeoLocationKey`: one row per provider's id
+  of a location, `namespace:value` as the link store's `is` keys (`osm:R43534`,
+  `wikidata:Q100041`, `iso3166:IT-MO`), one location per id and kind (a city that is its
+  own region shares the region's Wikidata item). A location is found by it, so a new
+  provider needs no column. `GeoLocationMention`: a text in its context (text, country,
+  level, parent code, and `key`, a provider's id in the same form when the source gives
+  one) and the location it resolved to. `GeoLocationAnswer`: one row per Nominatim URL with
+  its full result list. Kind, level, status and verdict read as enums. `LocationLevel` and
+  `Verdict` are defined in `models/resolution_vocabulary.py`, which imports nothing from
+  `simpl_core.services`, so importing `models.geo` never loads the services;
+  `location_rules` and `vocabulary` re-export them as before.
+- `seed_iso_locations` (command `simpl_core geo_seed`, run by hand after the migrations):
+  every pycountry country (alpha-3) and ISO 3166-2 subdivision, each under its parent,
+  with no `ancestor_ids`: the location lane writes every list from the seed's links. It
+  inserts what is missing and never touches a row it finds. It writes each row's ISO key
+  (`iso3166:IT-45`) too, to a row found without one as well: the lane finds a level by it.
 - `copy_chunk` copies the next rows of `geolocation.locations` by id, same ids, with the
   context a writer would pass (`mention_context`: the companies' most common city and
   country at level town, else the old string at level any); a row already copied is
@@ -4233,6 +4245,182 @@ ranked = await rank_chunk(session, countries=countries, size=1000)  # RankedChun
   sorts the backlog. It reads waiting copied mentions with no rank on the queue index
   and writes in one transaction; a ranked mention leaves that range, so a stopped run
   resumes with no cursor. `ranked == 0` means the backlog is ranked.
+
+### A location's links and its projection (location resolution, ENG-1562)
+
+```python
+from simpl_core.services.dedup.resolution.location_answers import (
+    city_search_url, link_from_city_search,
+)
+from simpl_core.services.geo.location_projection import (
+    answer_mention, place_answer, project_ancestors, rebuild_ancestors, seed_links,
+    seed_size, waiting_for_ancestors,
+)
+
+# A suburb-kind result: its city's second search, read (None when no town fits).
+city = link_from_city_search(city_results, suburb) if city_search_url(suburb) else None
+placed = await place_answer(session, answer=link, query_url=url, now=now, city=city, city_url=...)
+# commit, stage placed.links, then in a second transaction:
+await answer_mention(session, mention_id, placed, now=now)
+await project_ancestors(db, links, ids, at=today)  # after the compactor folded them
+batch = await rebuild_ancestors(db, links, after=last_id, limit=500, at=today)
+# RebuiltAncestors(checked, changed, last_id): the daily rebuild, a batch at a time
+```
+
+- Links (`location_links`): `is` for `osm:R43534`, `wikidata:Q100041`, `iso3166:IT-45`;
+  `part_of` with `lies_in` to the next level up; `same` for two rows an answer shows to be
+  one location (below); `names` for the location's other names (the answer's own name,
+  `name`, `name:<ISO 639>` with at most a script or region subtag, alternative, official,
+  former, local and international names), never another `name:` tag (`name:right`, a
+  pronunciation, a prefix), a short name, a code or the mention's text. All `key` origin,
+  so trusted.
+- `place_answer` finds or creates the rows an answer names and returns the links; it does
+  not touch the mention. It looks all the ids of an answer and the levels of its address up
+  in `geo.location_keys` in one query. A location is found by its Wikidata item, then its
+  OpenStreetMap object, among the rows of its kind, else created in its deepest ISO level,
+  never moved after. Every id of the answer is written with the row, in its transaction, a
+  second OpenStreetMap object included, so that object finds the row by itself later; a
+  second Wikidata id is not (below). A town is stored under its own address's name for its
+  kind ("Greater London"). A suburb-kind result lies in the city of its second search
+  (`city_search_url`: the city its address names, as a town field, inside the suburb's
+  first-level subdivision; `link_from_city_search`: one town of that name there), placed
+  first from its own answer; with none (a council area, same-name cities, a city-state
+  whose search returns its boroughs) it lies in its own deepest level. No city is made from
+  an address name. An area or a code is its seeded level, which takes the answer's English
+  name and ids.
+- When the ids of one answer name two rows of one kind, it gives a `same` link from the
+  other row to the one to keep: the row with an ISO code, else the row the answer lands on;
+  none between two rows that each hold their own Wikidata id (below). Nothing else happens:
+  no id moves, no row is joined, and the same answer read again gives the same link. The
+  confirm flow, which reads `same` as a merge, leaves locations out.
+- A location keeps its first Wikidata id. An answer that lands on a row by its
+  OpenStreetMap object and gives another item gets that item no key and no `is` link: with
+  them, every answer of the town the item belongs to would land here. Its object is saved.
+  Two rows with different Wikidata ids are not shown to be one: no `same` link, and an
+  object the other row holds gives no `is` link to the row the answer lands on. Either is a
+  conflict: a warning (`location_projection.wikidata_conflict`: the location, the ids held,
+  the id given, the search URL), and the search in `PlacedMention.id_conflicts`.
+- Crash safety: the lane places, commits, stages the links, then `answer_mention`. A
+  failure in between leaves the mention `asked`; placing its stored answer again finds
+  the same rows by their ids and stages the same links. No case and no change
+  feed is written for locations.
+- `ancestor_ids` come only from the compacted links (the roll-up walk, nearest first),
+  the seeded levels' too: `seed_links` gives the seed's links (each code `is` its row,
+  each row lies in its parent) and `seed_size` the seed's row count, for the lane to
+  stage them. `project_ancestors` over `waiting_for_ancestors(after=, limit=)` writes a
+  row with no list yet, walked by id past a row whose links never came.
+  `rebuild_ancestors(after=, limit=)` is the daily rebuild: every row of a batch built
+  again, only changed lists written, so an ended `lies_in` link, a group added later or
+  a level folded after a row's list reach that row. A row with no `lies_in` link of its
+  own in the link store (live or ended) keeps its list: its links are not folded yet.
+  Both take the database, not a session: they read rows in one short session, read the
+  link store (Lance on Cloud Storage, seconds a batch) with no session open, and write in
+  a second short session, so no transaction sits idle across those reads. Call them
+  outside any session of your own.
+
+### The location lane (location resolution, ENG-1562)
+
+```python
+from simpl_core.services.geo.location_lane import LocationLane, MECHANISMS, SEGMENT
+
+lane = LocationLane(db, store)            # sweeps' positions in resolution.relay_cursor
+                                          # max_asked=300_000: the cap on asked mentions
+run = await lane.run(now=now, run_id=run_id)
+run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, asked,
+            # answered, failed, broken, expired, waiting, held, unranked, same_links,
+            # id_conflicts, projected, ancestors_checked, ancestors_changed,
+            # answers_stored, busy
+```
+
+- One more lane of entity resolution: its own lease (`lanes.LOCATION_LANE_RESOURCE`) and
+  staging dataset (`lanes.StagedLocationLinks`, `er_location_links_staging`), which the
+  compactor folds with the case shards'. No cases and no change feed for locations.
+- Each step has its own switch, segment `location`, off until moved on (no shadow):
+  `location.copy`, `.placeholders`, `.identifiers`, `.rules`, `.known_answers`, `.ask`,
+  `.answers`, `.second_search`, `.place`, `.ancestors` (`MECHANISMS`).
+- `.identifiers` reads the mention's `key` first: when `geo.location_keys` holds it
+  (`location_projection.location_of_key`), the mention is that location with no search,
+  whatever its text, and `trace` says `step: identifiers` and the `key`. A mention of
+  level `town` accepts only a town: when only a region or another kind holds the id (a
+  city that is its own region, its town not stored yet), the key does not answer it and
+  the search does. Level `any` takes the most specific location with the id. A `key` that
+  does not answer changes nothing and is not saved once a search resolves the mention.
+  Then a text that is an ISO 3166-2 code.
+- `same_links` in the run line: the pairs of rows an answer's ids showed to be one location
+  in that run, each once; a pair read again in a later run counts there again.
+  `id_conflicts`: the answers placed in that run whose ids name locations with different
+  Wikidata ids, each answer once however many mentions it answers.
+- The queue (`next_mentions`): new mentions (no rank), then due retries, then the backlog
+  by rank, each read in `location_mentions_queue_idx`'s order. The first read leaves out
+  the night copy's mentions (source `copy`) with no rank yet, null-safe (`source is
+  distinct from 'copy'`), so they never hold back new mentions; it reads each unranked
+  copy's row to check its source, so it is cheap only while they are few (the night copy
+  ranks right after copying). One outstanding search per mention: `query_url` with
+  `status = 'asked'`, exactly as `query_url()`, `town_search_url()` or
+  `city_search_url()` built it (the fleet's key), written over by a street's town search
+  or a suburb's city search; `trace` keeps `searches`. A no-match fails the mention,
+  asked again 30 days after the answer that decided it was fetched (not after the lane read
+  it), so mentions sharing a search are due together and one fetch serves them; 3 searches
+  at most, each counted once, a known answer's included. A due retry is `asked` with its
+  `next_attempt_at` kept: an answer counts for an asked mention only if `next_attempt_at`
+  is null or the answer's `fetched_at` is at or after it (the fleet seeds by the same
+  rule). A no-match already older than 30 days makes its mention due at once, and never
+  counts for it again. The night copy's backlog (source `copy`) is asked only once it has
+  its rank (the fleet seeds an unranked asked mention as new), a known answer's second
+  search included. The lane's own copies are new mentions.
+- The answers read (`location.answers`): the asked mentions whose search has an answer
+  that counts, at most a batch, in `query_url, id` order, each looking its own answer up
+  by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
+  (simpl_api migration 20261221180000) and the answers' primary key. With fewer than a
+  batch answered it walks every asked mention: 2.6-3.2 s at 315,000 asked and 700,000
+  answers, 3.0-4.0 s at 1.39M answers, 31-72 ms at 3,000 asked (scratch Postgres 15,
+  3.15M mentions, 2026-12-21); the plain join it replaced took 17 s there and 34-108 s
+  in an earlier measurement.
+- An ask that never comes back gives up (`ASK_EXPIRES`, 7 days): an asked mention with
+  no answer that counts 7 days after it was asked (the fleet refused its URL, or a
+  retry's re-fetched answer failed to extract) is `failed` with the reason `GAVE_UP`
+  (`no answer 7 days after it was asked`), named in a `location_lane.ask_expired`
+  warning, counted in `expired` and `failed`, and asked again by the no-match rule, 30
+  days from the lane's time, no attempt counted (its ask counted one). When it was asked
+  is its `updated_at`, stamped by a trigger on the database's clock, which the read
+  compares with; only the lane writes asked mentions. The answers read finds them in its
+  own walk, a batch of both together, so it costs nothing more; behind
+  `location.answers`, so with that switch off nothing gives up.
+- The cap: no new search once `max_asked` (300,000, two to three days of the fleet's
+  searches) mentions are asked. Each pass counts them once, up to the cap, and asks at
+  most the cap less that count, in the queue's order; the rest are held: left as they
+  were (waiting, or failed and due), no attempt counted, asked by a later pass once the
+  count drops (answers, or asks that gave up). A mention already asked is counted, so
+  its second search (a street's town search, a suburb's city search) is never held.
+  `held` in the run line, also counted in `waiting`. While the cap holds, the held
+  mentions fill the queue's head every pass, so those behind them wait too.
+- A mention that raises while it is read, asked, placed or answered does not stop the
+  run: it is `failed` with the reason (`error while placing its answer: ValueError`), named
+  in a `location_lane.mention_broken` warning, counted in `failed` and `broken`, and asked
+  again by the no-match rules above. Only errors of its own values count so: a value no
+  reader takes, or a row the database refuses (SQLSTATE classes 22, 23, 54). Any other
+  database error, a row store error, or a step in which every mention raised, 20 different
+  places or more (`ALL_BROKEN`), fails the run and leaves its mentions as they were.
+- The seed's links (`location_projection.seed_links`) are staged before any town is
+  placed, whenever `.place` or `.ancestors` is on: once, and again when the seed holds
+  more rows than when they were last staged (`location_lane_seed_links` in
+  `relay_cursor`). Staged again, each is the same key, so the compactor folds it into the
+  link already held; the count only spares rewriting ~10,300 rows every run.
+- The ancestors step, after projecting rows with no list yet, runs the daily rebuild
+  (`location_projection.rebuild_ancestors`): once a UTC day, every row by id, at most
+  `rebuilt_per_run` (default 20,000) a run, writing only the lists that changed; a pass
+  a run stopped goes on in the next (`location_lane_rebuild`,
+  `location_lane_rebuild_day` in `relay_cursor`).
+- `mention_copy.copy_missing` copies rows with no mention, as source `location_lane`, a
+  window at a time, at most 3,000 rows an insert; the night copy's resume point reads
+  only `copy`. While the night copy walks, the lane copies only rows at or below its
+  resume point; once the lane sees the walk at the table's end
+  (`mention_copy.copy_reached_end`), every row, which it keeps in `relay_cursor`
+  (`location_lane_night_copy_done`).
+- The copy sweep's, the ancestor walk's and the daily rebuild's positions live in
+  `resolution.relay_cursor` (`location_lane_copy`, `location_lane_ancestors`,
+  `location_lane_rebuild`: an id's first 60 bits), so a fresh process goes on where the
+  last run stopped.
 
 ### Email word lists
 
@@ -5024,9 +5212,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   It claims for `RUN_DEADLINE` (35 min) from its start and ends once nothing is due; a turn
   past `TURN_TIMEOUT` (15 min) is cancelled (`turn_failure.TurnTimedOut`) and its review
   given back. A review given back waits by its failure's kind (`services.strategy.turn_failure`):
-  a transient one (`is_transient`: a timeout, a dropped connection, a model call any of whose
-  attempts a provider did not answer, `call_failure.failed_on_infrastructure`) 1, 2, 4, 8,
-  16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
+  a transient one (`is_transient`: a timeout, a dropped connection, the storage of the pages
+  it reads down or refusing our key (`ObjectStorageError.is_outage` or a 401/403,
+  `row_store.is_storage_outage`), a model call
+  any of whose attempts a provider did not answer, `call_failure.failed_on_infrastructure`)
+  1, 2, 4, 8, 16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
   any other 1 hour, `failed` once the review has spent `MAX_ATTEMPTS` (3) claims. The kinds
   are counted apart (migration `20261221100000_strategy_review_transient_failures.sql`): a
   transient failure gives its claim back (`attempts` does not count it, as `defer`) and
@@ -5035,7 +5225,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   again after the same waits counted from its claim, at least `RECLAIM_AFTER` (`claim_due`'s
   `stranded_waits`, `turn_failure.TRANSIENT_WAITS`), until it would be the
   `MAX_TRANSIENT_ATTEMPTS`-th; abandoned then, the review keeps the earlier error after
-  `claim abandoned`. A host on an older simpl_core that resets a failed review zeroes
+  `claim abandoned`. The run raises `PlanningRunFailed` at its end when a company failed,
+  its message naming the first `ERRORS_NAMED` (5) with their error; a failure while it
+  checks the turns waiting for reads (`wake_landed_reads`) is logged
+  (`strategy.wake_landed_reads_failed`) and leaves them waiting. A host on an older simpl_core that resets a failed review zeroes
   `attempts` only, so deploy the planner (simpl-outreach) and simpl_flow together. `give_back(..., transient=, max_attempts=)` takes the failure's kind
   and the count of that kind that fails the review. `strategy_review.last_error`
   (`turn_failure.describe`: for a failed model call its kind and each attempt's provider,
@@ -5226,11 +5419,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   its deadline, or with `no_profile_read` when the person research ends with none; a
   queued profile link of a person read since it was queued is never submitted and ends
   unavailable (`already_read`). The other way round, `ProfileReads.landed_read(lead_id,
-  now=)` gives the newest profile link of the person that landed within 14 days (any
-  customer's) with the positions its read saw (`osint.reads.positions_read`: the ids in the
-  read's own ready `profile_read` event, the rows it wrote and those already there, never
-  the lead's other stored rows), for outreach's employment check to take instead of a
-  view: one view or read of a person, whichever comes first. How
+  now=)` gives the newest profile read of the person that landed within 14 days (any
+  customer's, whoever asked) with the positions it saw (`osint.reads.positions_read`: the
+  ids in the read's own ready `profile_read` event, the rows it wrote and those already
+  there, never the lead's other stored rows) and the roles the page showed as current, for
+  outreach's employment check to take before it asks for a read: a person is read once,
+  whichever comes first. How
   many profiles a seat reads a day, and when the read falls back from the seat to the
   provider, is the research API's (`profile_read_linkedin`'s readers). Caps: `services.strategy.read_caps.READ_CAPS`.
 - **Who moves on LinkedIn, and how the planner picks a seller** (ENG-1363): a plan's
@@ -5708,20 +5902,24 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
       ended scope move to it), pins it to those `outreach_root` and `voice_profile_root`
       versions (`customer_config_pin`; an unknown version refuses through the foreign key)
       and sets `emits_directives` (and `live_since`, kept when already live). On the call
-      that makes the scope live it cancels the old walk's queue on the connections whose
-      work is the customer's (a lent seat's loaned connections included): `PENDING` and
-      `PENDING_APPROVAL` rows with no directive, plan branch or `plan_step` that invite,
-      message, schedule a follow-up or change target, except replies (`message_type`
-      `response`) and calls. Each records `payload.cancellation` (`reason`
-      `strategy_switch_legacy_queue`, `cancelled_by`, `previous_status`). It returns the
-      rows cancelled. Called again, it moves the pins and cancels nothing.
+      that makes the scope live it cancels what the old walk had queued to go out, on the
+      connections whose work is the customer's (a lent seat's loaned connections included):
+      `PENDING` rows with no directive, plan branch or `plan_step` that invite, message,
+      schedule a follow-up or change target, except replies (`message_type` `response`),
+      calls and rows a person approved (`payload.authority.approved_at`), which still go
+      out. Each records `payload.cancellation` (`reason` `strategy_switch_legacy_queue`,
+      `cancelled_by`, `previous_status`). It returns the rows cancelled. A `PENDING_APPROVAL`
+      row stays for the seller to answer (migration `20261222120000`; earlier switches
+      cancelled both): until it is answered and sent, a kept message or invitation is the
+      person's `person.draft_pending`, and the planner's steps to them are refused. Called again, it
+      moves the pins and cancels nothing.
     - `sales.cancel_old_walk_stragglers(customer, by)`, for a live customer, once the other
       worker pool's walks started before the switch have ended: cancels the unplanned
       invitations, target changes and messages other than a follow-up (`follow_up`,
-      `follow_on`), a reply or a call queued since `live_since`, which a live customer's walk
-      never queues on its own (reason `strategy_switch_old_walk_straggler`). A follow-up the
-      old walk queued in that window stays. Returns the rows cancelled; refuses a customer
-      that is not live.
+      `follow_on`), a reply or a call queued (`PENDING`) since `live_since`, which a live
+      customer's walk never queues on its own (reason `strategy_switch_old_walk_straggler`).
+      A follow-up the old walk queued in that window stays, and so does a row waiting for the
+      seller or approved by a person. Returns the rows cancelled; refuses a customer that is not live.
     - `sales.restore_old_walk_queue(customer)`, after `switch_customer_back`: puts the rows
       the two cancelled back in their status before. A row the `journey_log` triggers refuse
       (an old shape) stays cancelled with a warning naming it. Returns the rows put back;
@@ -6044,13 +6242,25 @@ raises `LinkedInOperationError(code=SEAT_VIEWS_SPENT)` (`"seat_views_spent"`, no
 retryable), nothing written; research's admission refuses it inside its function. Both hold
 `lock_seat_views(session, user_id)` (a transaction advisory lock) from the count to the
 commit, as the light-move executor does for its claim, which counts once, as its request.
-**A caller that needs the person's positions, not the view, reads them without the seat
-then:** `services.strategy.public_profile_reads.PublicProfileReads(db.session_scope,
-OsintRequests(...)).read(lead_id, user_id=, source_type=, idempotency_key=)` submits a
-research profile read that names no seat (its provider reads the public page; the person
-sees no view), waits up to 90 s and returns a `LandedRead`, or `None` when it was refused or
-not answered. The active `profile_read_linkedin` policy must list the `source_type`: one it
-does not list is refused every time, with an alert. A light
+**A caller that needs to know where the person works, not the view, never opens the profile
+itself: it asks the research API.** `services.strategy.profile_read_requests.
+ProfileReadRequests(db.session_scope, OsintRequests(...)).read(lead_id, user_id=,
+source_type=, idempotency_key=, seat_user_id=)` submits a research profile read, waits up to
+90 s and returns a `LandedRead`, or `None` when it was refused or not answered. With
+`seat_user_id` the profile is opened through that seller's account while the seat may and
+research's share of its views lasts, else the public page is read (the person sees no view);
+without it, the public page. A read less than a day old (the policy's `reuse_max_age_s`) is
+returned as it is, a public one too when a seller is named. The planner counts the read as
+its own (`ProfileReads.states`). The active `profile_read_linkedin` policy must list the
+`source_type`: one it does not list is refused every time, with an alert.
+`ProfileReads(session).landed_read(lead_id, now=)` is the person's newest read of the last 14
+days, whoever asked: take it before asking. A `LandedRead` has `positions` (the stored roles
+the page listed, held or ended, with the dates stored now; only those at a company with a
+LinkedIn page), `current_roles` (what the page showed as current, companies with no LinkedIn
+page included; `None` about a day after the read, when research clears them) and `viewed_by`
+(the seller whose account opened the profile, so the read lists every role; `None` for the
+public page, which leaves some out). A role in `positions` whose company is not in
+`current_roles` has ended, whatever its stored `end_date` says. A light
 move wants the view itself: it waits for tomorrow. `seat_of_customer(session,
 user_id, customer_id)`: the user is active and the customer's, or lent to it through an open
 `sales.identity_loan` (admission's seat check). A seat read checks the same rule again, and
@@ -7717,7 +7927,8 @@ async with S3ObjectStore(config) as store:
 `OBJECT_STORAGE_SECRET_ACCESS_KEY` and optional `OBJECT_STORAGE_ADDRESSING_STYLE`.
 Persist the reference's fields, never a signed URL. A missing object raises
 `ObjectNotFoundError` and a corrupt one `ObjectChecksumMismatchError`; neither comes
-back as empty content. Keys with `.` or `..` segments are rejected.
+back as empty content. `ObjectStorageError.is_outage` says whether the store itself failed
+(5xx, 429, no answer), so the same request may succeed later. Keys with `.` or `..` segments are rejected.
 
 A body too large to hold in memory goes up as a multipart upload. Each part is signed
 with its own SHA-256; the caller hashes the whole body as it goes and passes the digest
@@ -7876,6 +8087,11 @@ await posts.build_index("vector")            # sections of a declared vector or 
   it confirms the lease and writes again after 5 s, 30 s and 120 s
   (`WRITE_RETRY_PAUSES_S`, log `row_store.write_retry`), holding the lease. A lease
   found taken, any other error, or the fourth failure is raised as before.
+- **A read is not retried here.** `is_storage_outage(error)` says whether one failed
+  because the storage behind the tables was down or refused the key, so the caller may
+  read again later; a
+  file the table names and the store does not have is no outage. Lance marks these errors
+  only in their text and raises them as `OSError` or `ValueError`.
 - **No commit or read scans more as the table grows.** A commit finds the stored rows
   of its keys through the key index (key and row_version only, `KEYS_PER_LOOKUP` (10k)
   keys a read) and replaces them in one Lance commit. The lookup's memory still grows
@@ -10108,12 +10324,16 @@ positions=…, source=…, today=None)` writes those positions; it never commits
   on a key they share.
 - **Experience:** one `sales.lead_experience` row per position the lead does not have yet
   (`LeadRepository.add_experience_if_absent`, which returns the row found or written,
-  `ExperienceRow(id, inserted)`).
+  `ExperienceRow(id, inserted, ended)`). A row already there with no end date takes the
+  position's (`ended`): a newer read shows the person has left that role. An end date already
+  stored never changes, a role is never reopened, and one the same answer lists both held
+  and ended is held. The caller's login needs
+  `UPDATE (end_date)` on the table.
 - **Current employer:** when the positions held on `today` name exactly one company, it
   fills `sales.lead.company_id` if that is NULL, and then the company of each of the
   lead's connections that has none. A lead with another company keeps it.
 - **Result:** `PositionsWritten` (`outcome`, `companies`, `skipped`, `experience_added`,
-  `experience_ids` (the rows of the positions with an id, written or already there; bigint
+  `experience_ended`, `experience_ids` (the rows of the positions with an id, written or already there; bigint
   ids), `current_employer_id`, `lead_company_filled`, `connections_filled`).
 ### Who may run a request, and what is kept
 
@@ -10196,7 +10416,12 @@ seven inbox reads (revision 2 of each). Nothing runs until a seat is moved and
   operation is off or needs a newer browser (`OPERATION_OFF`) leaves that part out and
   the walk goes on. A sender's slug is looked up at most 5 times a walk, on their profile
   card (`profile_top_card`, the request the extension uses for it), which is not counted in
-  the seat's profile views, as the sends' card reads are not.
+  the seat's profile views, as the sends' card reads are not. Someone with no public page
+  known and no lead carrying their member id raises `PeopleUnidentified` and nothing of the
+  thread is saved (filed by member id they would be a second lead beside the one held by
+  page). Someone whose lead carries the member id needs no lookup. A failed lookup holds
+  the conversation and counts as a failed walk; a thread that only waits because the walk's
+  5 lookups are spent is held without counting.
 - **The writer.** `LinkedInThreadStore.save_thread(...)` saves through the same Postgres
   functions as simpl_sales' `conversation_update` and `new_linkedin_message` routes
   (`create_or_get_conversation_with_thread`, `upsert_linkedin_participant`,
