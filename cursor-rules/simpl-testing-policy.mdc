@@ -55,6 +55,7 @@ def test_batch_events_flushes_at_limit():
 - Control time with the `clock` fixture where available or `simpl_core.testing.FakeClock`. Advance it to test deadlines.
 - Wait for a specific event or use `simpl_core.testing.wait_until` with an async check. A timeout bounds the wait. Avoid fixed sleeps and elapsed-time assertions.
 - When order is unspecified, compare sorted results or use a multiset to preserve duplicates. Parallel reads can finish in either order.
+- Rows made under a frozen clock, or in one transaction (`now()`), share the same time, and Postgres returns tied rows in any order. Never rely on time alone for their order: give each row its own time, or compare them sorted. When production needs the order, add a tie-breaker to the query. simpl_core's pytest setting `tied_rows_reversed` (off by default) makes most such tests fail every time, but it misses some queries, such as SQL written as text or a UNION, so a passing test is no proof.
 - Assert query results. Reserve Postgres plan assertions for dedicated tests with controlled data and statistics.
 - Restore shared rows, schema and roles in fixture teardown. Run migration tests on a disposable database copy.
 - Use fixed IDs in text assertions and seed random input generators so failures reproduce.

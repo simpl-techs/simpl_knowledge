@@ -2753,7 +2753,7 @@ predicates means what it always meant, and dumps and hashes as before.
 
 ## An address at another organisation (ENG-1409)
 
-An address enrichment finds may be the person's at another organisation than the company we know them at (a new employer, a university). `simpl_core.services.email.company_address` decides: `match_by_domain(email, CompanyOnFile)` (the company website's domain, a sister suffix, the company's name in the domain), then `CompanyAddressCheck(evidence=SqlAddressEvidence(session, customer_id=...), judge=...)`: `verdict_from_data` adds "the lead answered from it" and "a colleague at the company wrote from that domain" and answers `UNDECIDED` when only the web can tell; `verdict_from_web(judge, ...)` asks `WebCompanyGroupJudge(model_resolver=...)` (`services/email/company_group_judge`, model chain `email_domain_group` of the company-research configuration) whether the domain is the company's or its group's. `CompanyAddressVerdict.writable` is false only for `OTHER_ORGANISATION`; an unsure web check is `OTHER_ORGANISATION`. Load the address lists first (`ensure_address_lists`). Writes: `LeadContactRepository.mark_email_of_other_organisation` (`email_status='other_organisation'`) and `settle_company_check` for a row stored `company_check_pending`; `SellerContactReach.visible` skips both statuses, so nothing writes to them, while address lookups still name the lead.
+An address enrichment finds may be the person's at another organisation than the company we know them at (a new employer, a university). `simpl_core.services.email.company_address` decides: `match_by_domain(email, CompanyOnFile)` (the company website's domain, a sister suffix, the company's name in the domain), then `CompanyAddressCheck(evidence=SqlAddressEvidence(session, customer_id=...), judge=...)`: `verdict_from_data` adds "the lead answered from it" and "a colleague at the company wrote from that domain" and answers `UNDECIDED` when only the web can tell; `verdict_from_web(judge, ...)` asks `WebCompanyGroupJudge(model_resolver=...)` (`services/email/company_group_judge`, model chain `email_domain_group` of the company-research configuration) whether the domain is the company's or its group's. `CompanyAddressVerdict.writable` is false only for `OTHER_ORGANISATION`; an unsure web check is `OTHER_ORGANISATION`, while one no model answered raises `CompanyCheckUnavailable`: leave the row `company_check_pending` and ask again later. Load the address lists first (`ensure_address_lists`). Writes: `LeadContactRepository.mark_email_of_other_organisation` (`email_status='other_organisation'`) and `settle_company_check` for a row stored `company_check_pending`; `SellerContactReach.visible` skips both statuses, so nothing writes to them, while address lookups still name the lead.
 
 ## Voice profiles and prompt layers
 
@@ -4193,8 +4193,18 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   `link_from_town_search`), another town bearing the searched name under a different
   subdivision makes the link `several`, at the deepest ISO level the namesakes share
   ("Springfield" in the US: the US), unless the first leads by `DOMINANCE` (0.10) on
-  Nominatim's `importance` (San Diego, California stays). Namesakes in two countries give
-  a `several` link with no code. A region name counts only namesakes inside the region;
+  Nominatim's `importance` (San Diego, California stays). Towns whose main name is the text
+  (`name`, `official_name`, in any language, and the `_place_` ones) come before a town that
+  only also goes by it (`alt_name`, `short_name`, `loc_name`, ...), which is no
+  namesake either: "Frisco" in the US is Frisco, Texas, not San Francisco. A short form,
+  one or more whole words of the town's own main name, is no nickname: "Newcastle" stays
+  Newcastle upon Tyne beside a village called Newcastle, by `importance`. Nor is a former
+  name (`old_name`, in any language, without years): "Aurangabad" stays Chhatrapati
+  Sambhajinagar. With none, or when the first town leads the first of them by
+  `NICKNAME_MARGIN` (0.30) or more ("Baroda" stays Vadodara, whose `alt_name` it is), every
+  town bearing the text counts. `link_from_country_answer` makes no such difference: a
+  capital may bear its country's name only so. Namesakes in two countries give a `several`
+  link with no code. A region name counts only namesakes inside the region;
   the second search after a street counts only towns no ISO code of the street contradicts
   (none: the street's deepest level). `link_from_country_answer` is never `several`: cities
   of a country's name with no clear first give the country.
@@ -4392,6 +4402,13 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   counts for it again. The night copy's backlog (source `copy`) is asked only once it has
   its rank (the fleet seeds an unranked asked mention as new), a known answer's second
   search included. The lane's own copies are new mentions.
+- A copied mention left `several` by its first search ("Dover" in the US) takes the town
+  its old `geolocation.locations` row confirms (`services/geo/old_place.py`, which says
+  when to delete it): the old place's `display_name` must hold the town with every level
+  the answer gives it, after a street or building the old text (`raw_text`) wrote. The
+  verdict is `is`, and `trace` says `picked_by: old_row` and the `old_place`. An old text
+  that is only the town is no evidence, and a mention with no `raw_text` (a new one) reads
+  no old row. One read by primary key for each such mention.
 - The answers read (`location.answers`): the asked mentions whose search has an answer
   that counts, at most a batch, in `query_url, id` order, each looking its own answer up
   by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
@@ -7769,9 +7786,10 @@ asked = await requests.submitted(keys)  # internal submits by idempotency key; t
   that could not be used is kept, when the read went on to its next reader.
 - **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
   is `simpl_core.testing.FakeClock`, still importable from here):
-  - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `submitted`, `latest`, `history`, and the watch calls above); type your dependency with it.
-    `OsintRequests` implements it.
+  - `OsintRequestsApi` (`simpl_core.services.osint.requests_api`, which production code
+    imports; the test doubles' module is for tests): the API as a `Protocol` (`submit_*`,
+    `read`, `follow`, `heads`, `submitted`, `latest`, `history`, and the watch calls
+    above); type your dependency with it. `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
     same spec models and `RefusalReason` values (a private address and a reused key are
@@ -11474,6 +11492,29 @@ seconds=5.0)` polls an async `check()` until it returns a truthy value and retur
 for work done in the background; `seconds` only bounds the wait (`TimeoutError`). In
 simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
 `FakeClock`.
+
+**simpl_core's test database and fakes (`simpl_core.testing`), for a repo's tests.** Import
+the names from `simpl_core.testing`, never from simpl_core's `tests/` folder:
+
+- `pytest_plugins = ["simpl_core.testing.pytest_plugin"]` in the top `conftest.py` gives the
+  database fixtures: `db_manager` (emptied before each test), `async_session`,
+  `apply_sql_file` and `own_database` (a copy of the database for one test), `world` (a team,
+  a lead, their hand-offs), and the `shared_database_guard` setting. To add tables of your
+  own, define a session fixture `setup_database(setup_database, db_connection_string)` that
+  applies them with `run_sql_file(db_connection_string, path)`.
+- `TestPostgresContainer` is a throwaway Postgres of a test's own.
+- Rows: `ALICE`, `BOB`, `CARLA`, `LEAD`, `ready_booking`, `insert_row`, `read_row`
+  (coordination); `identity_loan_world`, or its names (`IDENTITY`, `BORROWER`, `company`,
+  `lead`, `connect`), for a sales identity lent to a customer.
+- Fakes: `AttioWorld`, `FakeKms`, and the `greenmail` and `mail_server` fixtures (import them
+  into the test module).
+- The SQL is not in the installed package: `TEST_SCHEMA_SQL` and `MIGRATIONS_DIR` are paths in
+  simpl_core's repository. Put the `src` of a simpl_core checkout first on `sys.path` before
+  the first `simpl_core` import, as simpl_api's `tests/conftest.py` does; on CI
+  `core-checkout: true` puts one beside the repository, at the locked commit.
+- The test libraries it imports (`pytest`, `pytest-asyncio`, `testcontainers`) are simpl_core's
+  optional extra `testing`. It includes the `agent-framework` dependencies because the plugin
+  restores framework registries after every test. Install `testing` in the test group only. Production code never imports `simpl_core.testing`.
 
 **Tied rows in tests (`simpl_core.testing`), for every repo.** Postgres returns rows with
 equal sort values in any order, so a test that expects one is flaky. Inside
