@@ -286,6 +286,7 @@ describe('Lanes on shared Knowledge refresh', () => {
     ['Desk and Claude', ['--claude-session-hook']],
     ['Codex', ['--codex-session-hook']],
     ['Cursor', []],
+    ['Antigravity', ['--antigravity-session-hook']],
   ]) {
     it('installs for ' + client + ' without mixing installer output into the session', async () => {
       const m = cachedMachine();
@@ -299,7 +300,11 @@ describe('Lanes on shared Knowledge refresh', () => {
 
       assert.equal(result.status, 0, result.stderr);
       const output = JSON.parse(result.stdout);
-      assert.match(output.additional_context ?? output.hookSpecificOutput.additionalContext, /cache sha/);
+      const text =
+        output.additional_context ??
+        output.hookSpecificOutput?.additionalContext ??
+        output.injectSteps?.[0]?.systemMessage?.systemMessage;
+      assert.match(text, /cache sha/);
       await waitForInstall(m.home);
       assert.equal(pipCalls(m).length, 1);
       assert.ok(pipCalls(m)[0].endsWith('@' + sha));

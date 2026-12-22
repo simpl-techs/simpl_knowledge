@@ -51,11 +51,12 @@ Questo evita che `simpl_knowledge` diventi una copia manuale e obsoleta di tutte
 
 ### 3. Macchina del developer
 
-Il developer riceve il contenuto in tre modi:
+Il developer riceve il contenuto in quattro modi:
 
 - Claude Code: marketplace + plugin installati.
-- Cursor: file `.mdc` in `~/.cursor/rules/` + hook `session-refresh`.
-- Codex: skill in `~/.agents/skills` e `~/.codex/skills` (symlink alla cache) + blocco gestito in `~/.codex/AGENTS.md`.
+- Cursor: file `.mdc` in `~/.cursor/rules/` + hook `session-refresh` e `simpl-checks`.
+- Codex: skill in `~/.agents/skills` e `~/.codex/skills` (symlink alla cache) + blocco gestito in `~/.codex/AGENTS.md` + `~/.codex/hooks.json`.
+- Antigravity: plugin gestito in `~/.gemini/config/plugins/simpl-knowledge/` (`plugin.json`, `rules/AGENTS.md`, `hooks.json`, `scripts/adapter.js`, `catalog.md`, `skills/` copiati come file reali).
 
 ## Da repo libreria agli agent del team
 
@@ -75,27 +76,32 @@ Se il repo `simpl_tracker` cambia il modo corretto di tracciare eventi:
 5. alla sessione successiva, plugin Claude e regole Cursor sono già aggiornati;
 6. quando chiede all’agent di aggiungere tracking, l’agent sa usare `simpl_tracker` invece di inventare una soluzione nuova.
 
-## Hook condivisi (Claude ↔ Cursor)
+## Hook condivisi (Claude ↔ Cursor ↔ Codex ↔ Antigravity)
 
-Stesso codice Node in `scripts/shared-hooks/`: Cursor passa da `adapter.js`; Claude Code chiama gli stessi file (direttamente o con shim).
+Stesso codice Node in `scripts/shared-hooks/`: Cursor passa da `scripts/cursor-hooks/adapter.js` (e `simpl-checks.js cursor`); Codex chiama `session-refresh.js --codex-session-hook` e `simpl-checks.js codex`; Antigravity passa da `scripts/antigravity-hooks/adapter.js` per `SessionStart` e `simpl-checks.js antigravity` per i controlli `change-loop`; Claude Code chiama gli stessi script direttamente o con shim.
 
-Questo serve a non mantenere due implementazioni diverse per gli stessi controlli. Per esempio `session-refresh.js`:
+Questo serve a non mantenere implementazioni diverse per gli stessi controlli. Per esempio `session-refresh.js`:
 
 - aggiorna la cache git locale di `simpl_knowledge`;
 - sincronizza regole Cursor `simpl-*.mdc`;
-- allinea gli skill Codex (`sync-codex-knowledge.js`);
+- allinea skill e hook Codex (`sync-codex-knowledge.js`);
+- aggiorna il plugin Antigravity (`sync-antigravity-knowledge.js`);
 - può lanciare controlli sul template repo;
 - fallisce in modo non bloccante, così non rompe l’IDE.
 
 ```mermaid
 flowchart LR
   cc[Claude SessionStart] --> shim[session-start-refresh.sh]
-  cur[Cursor sessionStart] --> ad[adapter.js]
+  cur[Cursor sessionStart] --> ad[cursor adapter.js]
+  agy[Antigravity SessionStart] --> agyad[antigravity adapter.js]
   shim --> sr[session-refresh.js]
   ad --> sr
+  agyad --> sr
   sr --> rules["simpl-*.mdc in ~/.cursor/rules"]
   sr --> codex["sync-codex-knowledge.js"]
+  sr --> agysync["sync-antigravity-knowledge.js"]
   codex --> skills["~/.agents/skills, ~/.codex/skills + AGENTS.md"]
+  agysync --> agyplugin["~/.gemini/config/plugins/simpl-knowledge/"]
 ```
 
 ## Dove vive cosa
@@ -107,6 +113,7 @@ flowchart LR
 | Integrazione lib X | `plugins/<repo>-context/` | **Generato** da sync da `.agent/SKILL.md` |
 | Regole Cursor | Release `cursor-rules-rolling` | Da `SKILL.md`, non editare a mano |
 | Skill Codex | `~/.agents/skills` + `~/.codex/skills` (symlink alla cache) | Blocco gestito in `~/.codex/AGENTS.md`, fuori dai marker resta del dev |
+| Plugin Antigravity | `~/.gemini/config/plugins/simpl-knowledge/` | `rules/AGENTS.md` (always-on da `always-on.json` + `doppler`), `hooks.json`, `scripts/adapter.js`, `catalog.md`, `skills/` copiati dalla cache (file reali, nessun symlink esterno) |
 | Audit sync | `provenance.jsonl` | Una riga JSON per sync |
 | Scaffold repo libreria | `library-repo-template/` dentro `simpl_knowledge` | Drift vs template: report `.claude/.simpl-repo-report.json` + skill `repo-context-bootstrap` / `/bootstrap-repo-context` (solo dopo conferma utente) |
 

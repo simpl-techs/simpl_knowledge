@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Verify detected agents against the authenticated cache; nonzero means incomplete.
 set -euo pipefail
-node - <<'JS'
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+DOCTOR_SCRIPTS_DIR="$SCRIPT_DIR" node - <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -22,7 +26,9 @@ function exists(file) { return fs.existsSync(file); }
 function json(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
 function command(name) {
   return (process.env.PATH || '').split(path.delimiter).some((dir) => {
-    try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); return true; } catch { return false; }
+    if (!dir || !path.isAbsolute(dir)) return false;
+    const candidate = path.join(dir, name);
+    try { fs.accessSync(candidate, fs.constants.X_OK); return fs.statSync(candidate).isFile(); } catch { return false; }
   });
 }
 function matches(a, b) { return exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b)); }
@@ -38,7 +44,23 @@ function verifyClone(dir) {
 const cursor = command('cursor') || exists(path.join(home, '.cursor')) || exists(path.join(home, 'Library/Application Support/Cursor'));
 const claude = command('claude') || exists(path.join(home, '.claude/plugins/installed_plugins.json'));
 const codex = command('codex') || exists(path.join(home, '.codex')) || exists(path.join(home, '.agents/skills'));
-check(cursor || claude || codex, 'at least one supported agent detected');
+const antigravity = command('agy')
+  || (() => { try { fs.accessSync(path.join(home, '.local/bin/agy'), fs.constants.X_OK); return true; } catch { return false; } })()
+  || exists(path.join(home, '.gemini/antigravity'))
+  || exists(path.join(home, '.gemini/antigravity-cli'))
+  || exists(path.join(home, '.gemini/antigravity-ide'))
+  || exists(path.join(home, '.gemini/config'))
+  || exists(path.join(home, 'Library/Application Support/Antigravity'));
+check(cursor || claude || codex || antigravity, 'at least one supported agent detected');
+function cacheSkills() {
+  const sources = [];
+  for (const plugin of fs.readdirSync(path.join(cache, 'plugins'))) {
+    const dir = path.join(cache, 'plugins', plugin, 'skills');
+    if (!exists(dir)) continue;
+    for (const skill of fs.readdirSync(dir)) if (exists(path.join(dir, skill, 'SKILL.md'))) sources.push({ name: skill, dir: path.join(dir, skill) });
+  }
+  return sources;
+}
 section('simpl_knowledge cache', () => verifyClone(cache));
 if (cursor) {
   section('Cursor hooks + shared-hooks', () => {
@@ -84,12 +106,7 @@ if (claude) {
   });
 }
 if (codex) section('Codex skills + AGENTS.md', () => {
-  const sources = [];
-  for (const plugin of fs.readdirSync(path.join(cache, 'plugins'))) {
-    const dir = path.join(cache, 'plugins', plugin, 'skills');
-    if (!exists(dir)) continue;
-    for (const skill of fs.readdirSync(dir)) if (exists(path.join(dir, skill, 'SKILL.md'))) sources.push({ name: skill, dir: path.join(dir, skill) });
-  }
+  const sources = cacheSkills();
   check(sources.length > 0 && new Set(sources.map(s => s.name)).size === sources.length, 'nonempty unique cache skill names');
   for (const root of ['.agents/skills', '.codex/skills']) {
     let linked = 0;
@@ -110,6 +127,63 @@ if (codex) section('Codex skills + AGENTS.md', () => {
   const checks = [['PostToolUse', 'post-edit'], ['PreToolUse', 'pre-push'], ['PostToolUse', 'post-bash'], ['Stop', 'stop']];
   check(checks.every(([event, name]) => (hooks[event] || []).some(g => (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith(`codex ${name}`)))), 'simpl-checks hooks in ~/.codex/hooks.json (Codex runs them once trusted in /hooks)');
   check((hooks.SessionStart || []).some(g => (g.hooks || []).some(h => /session-refresh\.js/.test(h.command) && h.command.endsWith('--codex-session-hook'))), 'rules refresh at session start in ~/.codex/hooks.json (Codex runs it once trusted in /hooks)');
+});
+if (antigravity) section('Antigravity plugin + rules + hooks', () => {
+  const pluginDir = path.join(home, '.gemini/config/plugins/simpl-knowledge');
+  const manifest = json(path.join(pluginDir, 'plugin.json'));
+  check(manifest.name === 'simpl-knowledge', 'plugin.json manifest present');
+  const agyConfigPath = path.join(home, '.gemini/config/config.json');
+  const agyConfig = exists(agyConfigPath) ? json(agyConfigPath) : {};
+  const enabledPref = agyConfig?.plugins?.['simpl-knowledge']?.enabled;
+  const pluginEnabled = enabledPref !== false && !(manifest.disabled === true && enabledPref !== true);
+  check(pluginEnabled, 'Antigravity plugin enabled (re-enable simpl-knowledge in Antigravity Customizations / Plugins)');
+  const rulesText = fs.readFileSync(path.join(pluginDir, 'rules/AGENTS.md'), 'utf8');
+  const rulesBytes = Buffer.byteLength(rulesText, 'utf8');
+  check(rulesBytes > 0 && rulesBytes <= 24000, `rules/AGENTS.md within 24 KB limit (${rulesBytes} B)`);
+  check(rulesText.includes('# Candor') && rulesText.includes('# Model keys in every session') && rulesText.includes('`git-workflow`'), 'rules/AGENTS.md includes Candor, Model keys, and coding standards routing');
+  const hooks = json(path.join(pluginDir, 'hooks.json'));
+  const refresh = hooks['simpl-session-refresh']?.SessionStart;
+  const instincts = hooks['simpl-memory-instincts']?.SessionStart;
+  const prePush = hooks['simpl-checks-pre-push']?.PreToolUse;
+  const postEdit = hooks['simpl-checks-post-edit']?.PostToolUse;
+  const postBash = hooks['simpl-checks-post-bash']?.PostToolUse;
+  const flush = hooks['simpl-checks-flush']?.PreInvocation;
+  const stop = hooks['simpl-checks-stop']?.Stop;
+  const loadSyncHelpers = () => {
+    for (const candidate of [
+      path.join(cache, 'scripts/shared-hooks/sync-antigravity-knowledge.js'),
+      process.env.DOCTOR_SCRIPTS_DIR && path.join(process.env.DOCTOR_SCRIPTS_DIR, 'shared-hooks/sync-antigravity-knowledge.js'),
+    ].filter(Boolean)) {
+      if (!exists(candidate)) continue;
+      const mod = require(candidate);
+      if (typeof mod.detectAgyVersion === 'function' && typeof mod.supportsPrePushHook === 'function') return mod;
+    }
+    return null;
+  };
+  const syncHelpers = loadSyncHelpers();
+  const agyVersion = syncHelpers ? syncHelpers.detectAgyVersion() : null;
+  const expectPrePush = syncHelpers ? syncHelpers.supportsPrePushHook(agyVersion) : true;
+  check(Array.isArray(refresh) && refresh.some(e => /adapter\.js\s+session-refresh/.test(e.command)), 'SessionStart session-refresh registered');
+  check(Array.isArray(instincts) && instincts.some(e => /adapter\.js\s+load-instincts/.test(e.command)), 'SessionStart load-instincts registered');
+  if (expectPrePush) {
+    check(Array.isArray(prePush) && prePush.some(g => g.matcher === 'run_command' && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity pre-push'))), 'PreToolUse simpl-checks pre-push registered');
+  } else {
+    check(!prePush, `PreToolUse simpl-checks pre-push omitted on agy ${agyVersion.raw} (< 1.5.30; upgrade agy to enable)`);
+  }
+  check(Array.isArray(postEdit) && postEdit.some(g => g.matcher && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity post-edit'))), 'PostToolUse simpl-checks post-edit registered');
+  check(Array.isArray(postBash) && postBash.some(g => g.matcher === 'run_command' && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity post-bash'))), 'PostToolUse simpl-checks post-bash registered');
+  check(Array.isArray(flush) && flush.some(e => /simpl-checks\.js/.test(e.command) && e.command.endsWith('antigravity flush-pending')), 'PreInvocation simpl-checks flush-pending registered');
+  check(Array.isArray(stop) && stop.some(e => /simpl-checks\.js/.test(e.command) && e.command.endsWith('antigravity stop')), 'Stop simpl-checks stop registered');
+  check(matches(path.join(cache, 'scripts/antigravity-hooks/adapter.js'), path.join(pluginDir, 'scripts/adapter.js')), 'Antigravity adapter matches cache');
+  const sources = cacheSkills();
+  let synced = 0;
+  for (const source of sources) {
+    const dest = path.join(pluginDir, 'skills', source.name);
+    const st = fs.lstatSync(dest, { throwIfNoEntry: false });
+    if (st && st.isDirectory() && !st.isSymbolicLink() && matches(path.join(source.dir, 'SKILL.md'), path.join(dest, 'SKILL.md'))) synced++;
+    else check(false, `missing or incorrect Antigravity skill ${source.name}`);
+  }
+  check(synced === sources.length, `${synced}/${sources.length} cache skills synced in Antigravity plugin`);
 });
 section('Simpl-Rules commit trailer', () => {
   // git config --get exits 1 for a key that is not set.

@@ -1,27 +1,30 @@
 #!/usr/bin/env node
 /**
- * simpl-checks.js — runs `simpl-checks hook EVENT` (simpl-techs/simpl_devops) from Cursor
- * and Codex, as plugins/simpl-standards/scripts/simpl-checks/hook.sh does for Claude Code.
+ * simpl-checks.js — runs `simpl-checks hook EVENT` (simpl-techs/simpl_devops) from Cursor,
+ * Codex, and Antigravity, as plugins/simpl-standards/scripts/simpl-checks/hook.sh does for Claude Code.
  *
  *   node simpl-checks.js cursor session-start|pre-push|post-bash|stop   (the tool's hook JSON on stdin)
  *   node simpl-checks.js codex post-edit|pre-push|post-bash|stop
+ *   node simpl-checks.js antigravity pre-push|post-edit|post-bash|flush-pending|stop
  *
  * simpl-checks reads Claude Code's hook JSON and answers in it, so this script turns the
  * tool's JSON into Claude Code's, and the answer back into the tool's. Every payload it
- * sends carries `_harness` (cursor, codex), and the fields simpl-checks reads past Claude
+ * sends carries `_harness` (cursor, codex, antigravity), and the fields simpl-checks reads past Claude
  * Code's start with `_`: `_file_paths`, `_session_started_at`; `_harness` shapes the hint
  * after a push. simpl-checks reads them from 0.1.60 on; an older one ignores them. Best effort, as in
- * Claude Code: without simpl-checks, on its error or past its time, it prints nothing and
- * exits 0, so the agent goes on; CI runs every check again.
+ * Claude Code: without simpl-checks, on its error or past its time, it prints nothing (or `{}` for
+ * Antigravity's strict protojson) and exits 0, so the agent goes on; CI runs every check again.
  *
- * Registered by install-cursor-global-hooks.sh (~/.cursor/hooks.json) and
- * sync-codex-knowledge.js (~/.codex/hooks.json). What each tool can and cannot do:
- * plugins/simpl-standards/skills/change-loop/SKILL.md, *Hooks in Cursor and Codex*.
+ * Registered by install-cursor-global-hooks.sh (~/.cursor/hooks.json),
+ * sync-codex-knowledge.js (~/.codex/hooks.json), and
+ * sync-antigravity-knowledge.js (~/.gemini/config/plugins/simpl-knowledge/hooks.json).
+ * What each tool can and cannot do: plugins/simpl-standards/skills/change-loop/SKILL.md.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 // Under the timeouts the hooks are registered with (10, 20, 15 and 20 s), so this script
@@ -239,11 +242,228 @@ const codex = {
   },
 };
 
-const HANDLERS = { cursor, codex };
+const ANTIGRAVITY_EDIT_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+]);
+
+function antigravityRoot(payload) {
+  return payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null) || null;
+}
+
+function antigravityShellCwd(payload) {
+  const args = (payload.toolCall && payload.toolCall.args) || {};
+  const explicit = args.Cwd || args.cwd || args.WorkingDirectory;
+  const root = antigravityRoot(payload);
+  if (typeof explicit === 'string' && explicit) {
+    return root ? path.resolve(root, explicit) : explicit;
+  }
+  return root;
+}
+
+function antigravityPendingDir(payload, env) {
+  if (typeof payload.artifactDirectoryPath === 'string' && payload.artifactDirectoryPath) {
+    return path.join(payload.artifactDirectoryPath, 'scratch', '.simpl-checks-pending');
+  }
+  if (typeof payload.conversationId === 'string' && /^[\w-]+$/.test(payload.conversationId)) {
+    return path.join(env.HOME || os.homedir(), '.simpl', 'antigravity-pending', payload.conversationId);
+  }
+  return null;
+}
+
+function appendAntigravityPending(payload, env, messages) {
+  const dir = antigravityPendingDir(payload, env);
+  if (!dir || !messages.length) return;
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${String(Date.now()).padStart(15, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
+  const file = path.join(dir, name);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(messages));
+  fs.renameSync(tmp, file);
+}
+
+function popAntigravityPending(payload, env) {
+  const dir = antigravityPendingDir(payload, env);
+  if (!dir || !fs.existsSync(dir)) return [];
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .sort();
+  const messages = [];
+  for (const name of files) {
+    const file = path.join(dir, name);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item && !messages.includes(item)) messages.push(item);
+        }
+      }
+    } catch (error) {
+      warn(`flush-pending: could not read ${file}: ${error.message}`);
+    }
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      /* ignore cleanup failure */
+    }
+  }
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    /* keep dir if a concurrent PostToolUse just wrote a fresh entry */
+  }
+  return messages;
+}
+
+/** Antigravity transcript.jsonl stamps lines with `created_at` (not Claude's `timestamp`). */
+function antigravitySessionStart(payload) {
+  const transcriptPath = payload.transcriptPath;
+  if (typeof transcriptPath !== 'string' || !transcriptPath || !fs.existsSync(transcriptPath)) return null;
+  try {
+    const lines = fs.readFileSync(transcriptPath, 'utf8').split('\n').slice(0, 50);
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const stamp = row && (row.created_at || row.timestamp);
+      if (typeof stamp === 'string' && !Number.isNaN(Date.parse(stamp))) return stamp;
+    }
+  } catch (error) {
+    warn(`stop: could not read transcript ${transcriptPath}: ${error.message}`);
+  }
+  return null;
+}
+
+function antigravityEditedPath(args) {
+  const raw = args && (args.Path || args.TargetFile || args.AbsolutePath);
+  return typeof raw === 'string' && raw ? raw : null;
+}
+
+// Antigravity: camelCase protojson. PostToolUse only supports overwriteResult (replacing the
+// tool output without seeing it), so post-edit and post-bash stash findings in the conversation's
+// scratch dir and PreInvocation (`flush-pending`) injects them once via injectSteps.
+const antigravity = {
+  'pre-push': {
+    requests(payload) {
+      const root = antigravityShellCwd(payload);
+      const toolCall = payload.toolCall || {};
+      const command = (toolCall.args || {}).CommandLine;
+      if (toolCall.name !== 'run_command' || typeof command !== 'string' || !MAY_PUBLISH.test(command) || !root) {
+        return [];
+      }
+      return [{ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root, session_id: payload.conversationId }];
+    },
+    // Emit deny only on a hold; silent `{}` preserves Antigravity's permission policy (explicit
+    // `decision: "allow"` auto-approves the command without prompting).
+    answer(answers) {
+      const reasons = denyReasons(answers);
+      return reasons.length ? { decision: 'deny', reason: withNotice(reasons.join('\n\n')) } : null;
+    },
+  },
+  'post-edit': {
+    requests(payload) {
+      if (payload.error) return [];
+      const root = antigravityRoot(payload);
+      const toolCall = payload.toolCall || {};
+      if (!ANTIGRAVITY_EDIT_TOOLS.has(toolCall.name)) return [];
+      const target = antigravityEditedPath(toolCall.args);
+      if (!target || !root) return [];
+      const absPath = path.resolve(root, target);
+      return [{ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: absPath }, cwd: root, session_id: payload.conversationId }];
+    },
+    answer(answers, payload, env) {
+      const reasons = blockReasons(answers);
+      if (reasons.length) appendAntigravityPending(payload, env, [withNotice(reasons.join('\n\n'))]);
+      return null;
+    },
+  },
+  'post-bash': {
+    requests(payload) {
+      if (payload.error) return [];
+      const root = antigravityShellCwd(payload);
+      const toolCall = payload.toolCall || {};
+      const command = (toolCall.args || {}).CommandLine;
+      if (toolCall.name !== 'run_command' || typeof command !== 'string' || !MAY_PUBLISH.test(command) || !root) {
+        return [];
+      }
+      const req = {
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        tool_input: { command },
+        cwd: root,
+        session_id: payload.conversationId,
+      };
+      if (payload.result !== undefined) req.tool_response = payload.result;
+      return [req];
+    },
+    answer(answers, payload, env) {
+      const found = contexts(answers);
+      if (found.length) appendAntigravityPending(payload, env, found);
+      return null;
+    },
+  },
+  'flush-pending': {
+    requests() {
+      return [];
+    },
+    direct(payload, env) {
+      const messages = popAntigravityPending(payload, env);
+      if (!messages.length) return null;
+      return { injectSteps: messages.map((message) => ({ systemMessage: { systemMessage: message } })) };
+    },
+    answer() {
+      return null;
+    },
+  },
+  stop: {
+    requests(payload, _env, scratch) {
+      const root = antigravityRoot(payload);
+      // Intentionally do not skip when fullyIdle === false: after a push simpl-checks wait
+      // stays running in the background; simpl-checks already ignores clean pushed diffs
+      // and holds each dirty tree at most once.
+      if (
+        payload.terminationReason !== 'NO_TOOL_CALL' ||
+        payload.continuationActive === true ||
+        !root
+      ) {
+        return [];
+      }
+      const started = antigravitySessionStart(payload);
+      if (!started) return [];
+      const req = {
+        hook_event_name: 'Stop',
+        stop_hook_active: false,
+        cwd: root,
+        session_id: payload.conversationId,
+        _session_started_at: started,
+      };
+      if (typeof scratch === 'function') {
+        const transcript = path.join(scratch(), 'transcript.jsonl');
+        fs.writeFileSync(transcript, `${JSON.stringify({ timestamp: started })}\n`);
+        req.transcript_path = transcript;
+      }
+      return [req];
+    },
+    answer(answers) {
+      const reasons = blockReasons(answers);
+      return reasons.length ? { decision: 'continue', reason: withNotice(reasons.join('\n\n')) } : null;
+    },
+  },
+};
+
+const HANDLERS = { cursor, codex, antigravity };
 
 function handler(harness, event) {
   const found = Object.hasOwn(HANDLERS, harness) && Object.hasOwn(HANDLERS[harness], event) && HANDLERS[harness][event];
-  if (!found) throw new Error(`usage: simpl-checks.js cursor session-start|pre-push|post-bash|stop, or codex post-edit|pre-push|post-bash|stop (got "${harness} ${event}")`);
+  if (!found) throw new Error(`usage: simpl-checks.js cursor session-start|pre-push|post-bash|stop, codex post-edit|pre-push|post-bash|stop, or antigravity pre-push|post-edit|post-bash|flush-pending|stop (got "${harness} ${event}")`);
   return found;
 }
 
@@ -256,8 +476,16 @@ function requests(harness, event, payload, env, scratch) {
 }
 
 /** The tool's answer for simpl-checks' answers (null: none, or nothing to say). */
-function answer(harness, event, answers) {
-  return handler(harness, event).answer(answers);
+function answer(harness, event, answers, payload = {}, env = {}) {
+  return handler(harness, event).answer(answers, payload, env);
+}
+
+function emitAnswer(harness, out) {
+  if (out) {
+    process.stdout.write(`${JSON.stringify(out)}\n`);
+  } else if (harness === 'antigravity') {
+    process.stdout.write('{}\n');
+  }
 }
 
 function executable(file) {
@@ -290,12 +518,16 @@ function ask(bin, event, request, deadline) {
     warn(`${what}: skipped, the hook's ${BUDGET_MS[event] / 1000} s were used up`);
     return null;
   }
-  const run = spawnSync(bin, ['hook', event], {
+  const spawnOpts = {
     input: JSON.stringify(request),
     encoding: 'utf8',
     timeout: left,
     stdio: ['pipe', 'pipe', 'inherit'],
-  });
+  };
+  if (typeof request.cwd === 'string' && request.cwd && fs.existsSync(request.cwd)) {
+    spawnOpts.cwd = request.cwd;
+  }
+  const run = spawnSync(bin, ['hook', event], spawnOpts);
   if (run.error) {
     warn(`${what}: ${run.error.code === 'ETIMEDOUT' ? `no answer within ${BUDGET_MS[event] / 1000} s` : run.error.message}`);
     return null;
@@ -318,16 +550,26 @@ function main(argv, env) {
   const [harness, event] = argv;
   const found = handler(harness, event);
   const payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+  if (typeof found.direct === 'function') {
+    emitAnswer(harness, found.direct(payload, env));
+    return;
+  }
   let folder = null;
   const scratch = () => (folder ??= fs.mkdtempSync(path.join(os.tmpdir(), 'simpl-checks-hook-')));
   try {
     const wanted = requests(harness, event, payload, env, scratch);
-    if (!wanted.length) return;
+    if (!wanted.length) {
+      emitAnswer(harness, null);
+      return;
+    }
     const bin = simplChecksBin(env);
-    if (!bin) return;
+    if (!bin) {
+      emitAnswer(harness, null);
+      return;
+    }
     const deadline = Date.now() + BUDGET_MS[event];
-    const out = found.answer(wanted.map((request) => ask(bin, event, request, deadline)));
-    if (out) process.stdout.write(`${JSON.stringify(out)}\n`);
+    const out = found.answer(wanted.map((request) => ask(bin, event, request, deadline)), payload, env);
+    emitAnswer(harness, out);
   } finally {
     if (folder) fs.rmSync(folder, { recursive: true, force: true });
   }
@@ -338,6 +580,7 @@ if (require.main === module) {
     main(process.argv.slice(2), process.env);
   } catch (error) {
     warn(`${process.argv.slice(2).join(' ')}: ${error.message}`);
+    if (process.argv[2] === 'antigravity') process.stdout.write('{}\n');
   }
   // Never 2 (that blocks the tool call), never a crash: the agent always goes on.
   process.exitCode = 0;

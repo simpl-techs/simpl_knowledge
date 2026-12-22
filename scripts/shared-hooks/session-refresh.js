@@ -2,12 +2,13 @@
 /**
  * session-refresh.js — SessionStart / sessionStart: refresh simpl_knowledge git cache,
  * sync org-managed Cursor rules (simpl-*.mdc), refresh the local shared-hooks copy,
- * sync Codex skills + AGENTS.md, check Lanes in the background and run repo-local sync-cursor-internal.sh.
+ * sync Codex skills + AGENTS.md, sync Antigravity plugin, check Lanes in the background and run repo-local sync-cursor-internal.sh.
  *
  * Invoked by:
  * - Cursor: node adapter.js session-refresh (stdin has _harness: cursor)
  * - Claude Code: session-start-refresh.sh → --claude-session-hook
  * - Codex: SessionStart in ~/.codex/hooks.json (sync-codex-knowledge.js) → --codex-session-hook
+ * - Antigravity: node ./scripts/adapter.js session-refresh → --antigravity-session-hook
  *
  * Throttle: skip network fetch when state.json already records the same origin/main sha
  * checked within FETCH_MIN_INTERVAL_SEC (default 5m). Heavy work (reset, mdc copy) runs
@@ -414,6 +415,36 @@ function emitSessionStartContext(message) {
   );
 }
 
+/** Antigravity SessionStart parses strict camelCase protojson (`injectSteps`). */
+function emitAntigravityContext(message) {
+  process.stdout.write(
+    `${JSON.stringify({
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: message,
+          },
+        },
+      ],
+    })}\n`,
+  );
+}
+
+function appendDriftNotice(cwd, message) {
+  if (!cwd) return message;
+  const reportPath = path.join(cwd, '.claude', '.simpl-repo-report.json');
+  if (!fs.existsSync(reportPath)) return message;
+  try {
+    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    if (report && report.hasDrift) {
+      return `${message}\n[simpl_knowledge] Repo template drift detected — run /bootstrap-repo-context or see ${reportPath}`;
+    }
+  } catch (e) {
+    appendRefreshLog('session-refresh: could not read repo drift report', e);
+  }
+  return message;
+}
+
 /**
  * Refresh the copy of shared-hooks under ~/.cursor/hooks from the cache.
  * Without this, hook fixes only reach a machine when the developer re-runs
@@ -472,6 +503,24 @@ function syncCodexKnowledge(cacheDir) {
   }
 }
 
+function syncAntigravityKnowledge(cacheDir) {
+  const cached = cacheDir
+    ? path.join(cacheDir, 'scripts', 'shared-hooks', 'sync-antigravity-knowledge.js')
+    : null;
+  const script =
+    cached && fs.existsSync(cached) ? cached : path.join(__dirname, 'sync-antigravity-knowledge.js');
+  if (!cacheDir || !fs.existsSync(script)) return;
+  try {
+    execFileSync(process.execPath, [script, cacheDir], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 10_000,
+    });
+  } catch (e) {
+    appendRefreshLog('sync-antigravity-knowledge failed', e);
+    throw e;
+  }
+}
+
 function runRepoContextCheck(cwd, mode) {
   const checkPath = path.join(__dirname, 'repo-context-check.js');
   if (!fs.existsSync(checkPath)) return;
@@ -486,22 +535,41 @@ function runRepoContextCheck(cwd, mode) {
   }
 }
 
+function runSyncSteps(steps) {
+  const errors = [];
+  for (const [label, fn] of steps) {
+    try {
+      fn();
+    } catch (error) {
+      errors.push(`${label}: ${error.message}`);
+    }
+  }
+  return errors;
+}
+
 /**
  * Synchronous refresh path used when we need to emit session context.
  */
-function refreshSync({ cwd, needMdc, emit }) {
+function refreshSync({ cwd, needMdc, emit, syncCursorInternal = needMdc }) {
   const result = ensureCacheFresh(cwd);
-  try {
-    if (needMdc) {
-      syncCursorRules(result.cacheDir, { force: Boolean(result.changed) || forceRefresh(cwd) });
-    }
-    selfUpdateSharedHooks(result.cacheDir);
-    syncCodexKnowledge(result.cacheDir);
-  } catch (error) {
-    result.error = error.message;
-    writeState({ last_refresh_ok: false, last_error: error.message });
+  const steps = [
+    ['shared-hooks', () => selfUpdateSharedHooks(result.cacheDir)],
+    ['codex', () => syncCodexKnowledge(result.cacheDir)],
+    ['antigravity', () => syncAntigravityKnowledge(result.cacheDir)],
+  ];
+  if (needMdc) {
+    steps.unshift([
+      'cursor-rules',
+      () => syncCursorRules(result.cacheDir, { force: Boolean(result.changed) || forceRefresh(cwd) }),
+    ]);
   }
-  if (cwd) runSyncCursorInternal(cwd);
+  const errors = runSyncSteps(steps);
+  if (errors.length) {
+    const joined = errors.join('; ');
+    result.error = result.error ? `${result.error}; ${joined}` : joined;
+    writeState({ last_refresh_ok: false, last_error: result.error });
+  }
+  if (cwd && syncCursorInternal) runSyncCursorInternal(cwd);
   const message = buildContextMessage({
     sha: result.sha,
     error: result.error,
@@ -517,12 +585,22 @@ function runWorker(job) {
   try {
     const result = ensureCacheFresh(cwd || process.cwd());
     const cacheDir = result.cacheDir || jobCache;
+    const steps = [
+      ['shared-hooks', () => selfUpdateSharedHooks(cacheDir)],
+      ['codex', () => syncCodexKnowledge(cacheDir)],
+      ['antigravity', () => syncAntigravityKnowledge(cacheDir)],
+    ];
     if (needMdc) {
-      syncCursorRules(cacheDir, { force: Boolean(result.changed) || forceRefresh(cwd) });
+      steps.unshift([
+        'cursor-rules',
+        () => syncCursorRules(cacheDir, { force: Boolean(result.changed) || forceRefresh(cwd) }),
+      ]);
     }
-    selfUpdateSharedHooks(cacheDir);
-    syncCodexKnowledge(cacheDir);
-    if (cwd) runSyncCursorInternal(cwd);
+    const errors = runSyncSteps(steps);
+    if (errors.length) {
+      writeState({ last_refresh_ok: false, last_error: errors.join('; ') });
+    }
+    if (cwd && needMdc) runSyncCursorInternal(cwd);
     if (cwd && !skipRepoCheck) {
       runRepoContextCheck(cwd, '--from-refresh-worker');
     }
@@ -558,22 +636,14 @@ async function main() {
       });
       // Write drift report without emitting (we own SessionStart stdout).
       runRepoContextCheck(cwd, '--from-refresh-worker');
-      let message = buildContextMessage({
-        sha: result.sha,
-        error: result.error,
-        fromCursor: false,
-      });
-      const reportPath = path.join(cwd, '.claude', '.simpl-repo-report.json');
-      if (fs.existsSync(reportPath)) {
-        try {
-          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-          if (report && report.hasDrift) {
-            message += `\n[simpl_knowledge] Repo template drift detected — run /bootstrap-repo-context or see ${reportPath}`;
-          }
-        } catch (e) {
-          appendRefreshLog('session-refresh: could not read repo drift report', e);
-        }
-      }
+      const message = appendDriftNotice(
+        cwd,
+        buildContextMessage({
+          sha: result.sha,
+          error: result.error,
+          fromCursor: false,
+        }),
+      );
       emitSessionStartContext(message);
     } catch (e) {
       appendRefreshLog('session-refresh --claude-session-hook failed', e);
@@ -597,6 +667,31 @@ async function main() {
     return process.exit(0);
   }
 
+  if (process.argv[2] === '--antigravity-session-hook') {
+    const cwd = process.cwd();
+    try {
+      const result = refreshSync({
+        cwd,
+        needMdc: fs.existsSync(path.join(home(), '.cursor', 'rules')),
+        emit: null,
+        syncCursorInternal: false,
+      });
+      runRepoContextCheck(cwd, '--from-refresh-worker');
+      const message = appendDriftNotice(
+        cwd,
+        buildContextMessage({
+          sha: result.sha,
+          error: result.error,
+          fromCursor: false,
+        }),
+      );
+      emitAntigravityContext(message);
+    } catch (e) {
+      appendRefreshLog('session-refresh --antigravity-session-hook failed', e);
+    }
+    return process.exit(0);
+  }
+
   if (process.argv[2] === '--worker') {
     const raw = process.env.SIMPL_SESSION_REFRESH_JOB;
     if (!raw) return process.exit(0);
@@ -615,7 +710,10 @@ async function main() {
     const fromCursor = payload && payload._harness === 'cursor';
     const cursorRulesDir = path.join(home(), '.cursor', 'rules');
     const needMdc = fromCursor || fs.existsSync(cursorRulesDir);
-    const cwd = process.cwd();
+    const cwd =
+      payload && typeof payload.cwd === 'string' && fs.existsSync(payload.cwd)
+        ? payload.cwd
+        : process.cwd();
 
     if (fromCursor) {
       // sessionStart needs additional_context on stdout before exit.
