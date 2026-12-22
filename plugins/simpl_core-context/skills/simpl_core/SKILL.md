@@ -448,7 +448,7 @@ inherited) keeps it on zero-data-retention offerings, except the own offering of
 provider `zdr_exempt_providers: [deepseek, openai, cheaper_inference]` names (valid with
 `require_zdr` only). A target naming a provider is unchanged. A new
 config version may name only a canonical model the active catalog lists:
-`ConfigVersionRepository.insert_version` raises `UnknownCanonicalModelError` (a
+`config_ledger.insert_version` raises `UnknownCanonicalModelError` (a
 `ConfigAuthoringError` and a `ValueError`) otherwise, and `af_config_migrate` checks the
 names against a catalog document (`catalog=`, `--catalog`; by default the one simpl_core
 ships, `MODEL_CATALOG_DOCUMENT`). Since `require_zdr` is not inherited, a new version whose
@@ -1436,7 +1436,7 @@ when the host passes none — and fails if a binding is missing.
 
 **New versions declare typed policies only.** A new config version whose
 `llm_agent` declares `model` as a bare string is refused where versions enter the
-ledger: `af_config_migrate` and `ConfigVersionRepository.insert_version` both call
+ledger: `af_config_migrate` and `config_ledger.insert_version` both call
 `validate_new_version(content, catalog_names=...)` and raise `BareModelNameError` (a
 `ConfigAuthoringError` and a `ValueError`), or `UnknownCanonicalModelError` for a
 canonical model `catalog_names` does not list. A bare name leaves the provider to the
@@ -2108,7 +2108,7 @@ entries = await entry.loader.catalog_entries("message_intent")   # {id: MessageI
 ```
 
 - **Publish.** Where a version enters the ledger (`af_config_migrate`, and
-  `ConfigVersionRepository.insert_version`, both through `validate_new_version`), an entry
+  `config_ledger.insert_version`, both through `validate_new_version`), an entry
   is refused (`CatalogEntryError`, a `ConfigAuthoringError` and a `ValueError`, nothing
   written) when its envelope is malformed, its id repeats one of its catalog in the
   document, or its `spec` fails the model of a catalog the publishing process registered.
@@ -2299,6 +2299,7 @@ add_alert_rules(
   config version itself; a label may not take those names. You no longer need
   `bind_run_context` around a walk.
 - **Which run wrote a row.** `run_reference(origin=None, **extra)` (exported from
+  `simpl_core.observability`, where the run context lives, and still from
   `simpl_core.agent_framework`) returns the `run_ref` of the outreach observability
   contract: `origin` (default `agent_framework`), `pipeline_id`, `pipeline_run_id`,
   `node_run_id`, `root_node_run_id`, `config_version_id`, `correlation_id`, plus what
@@ -2578,7 +2579,10 @@ an entry with no violation left is `stale`. `PolicyLimitGate.against_parent(pare
 is the gate whose baseline is the parent document's own violations, so the limits only
 ratchet.
 
-`ConfigVersionRepository.insert_version` always measures. Without `policy_limits` it
+`simpl_core.agent_framework.config_ledger.insert_version(repository, ...)` is how a
+version enters the ledger: it runs every check below, then stores the version with the
+repository's `insert_version_unchecked`, which checks nothing. It always measures. Without
+`policy_limits` it
 compares the new version with its parent (the version `parent_version` names, else the
 active one of the config key): a new or worse violation raises `PolicyLimitError` for a
 key in `LIMIT_ENFORCED_CONFIG_KEYS` (`outreach_root`, `strategy_root`) and nothing is
@@ -2632,11 +2636,11 @@ gate = PolicyLimitGate.against_parent(parent_text)
 result = gate.evaluate(policy_surface_from_document(new_text))  # failures: new or worse; improved
 enforce_policy_limits(new_text, gate)                        # or refuse: PolicyLimitError
 af_config_migrate(...)                                       # publish: against its parent's seed
-await repo.insert_version(...)                               # publish: against its parent
+await insert_version(repo, ...)                              # publish: against its parent
 await entry.loader.validate_boot(llm_client_resolver=r, policy_limits=gate)  # boot: reports
 ```
 
-- **Publish** (`af_config_migrate`, `ConfigVersionRepository.insert_version`, or
+- **Publish** (`af_config_migrate`, `config_ledger.insert_version`, or
   `enforce_policy_limits(content, gate)` for a repository that writes its own seed)
   raises `PolicyLimitError` (a `ConfigAuthoringError` and a `ValueError`) naming each
   failure, and its `parent_version` when the parent was the baseline (`no_parent` when
@@ -2753,7 +2757,7 @@ predicates means what it always meant, and dumps and hashes as before.
 
 ## An address at another organisation (ENG-1409)
 
-An address enrichment finds may be the person's at another organisation than the company we know them at (a new employer, a university). `simpl_core.services.email.company_address` decides: `match_by_domain(email, CompanyOnFile)` (the company website's domain, a sister suffix, the company's name in the domain), then `CompanyAddressCheck(evidence=SqlAddressEvidence(session, customer_id=...), judge=...)`: `verdict_from_data` adds "the lead answered from it" and "a colleague at the company wrote from that domain" and answers `UNDECIDED` when only the web can tell; `verdict_from_web(judge, ...)` asks `WebCompanyGroupJudge(model_resolver=...)` (`services/email/company_group_judge`, model chain `email_domain_group` of the company-research configuration) whether the domain is the company's or its group's. `CompanyAddressVerdict.writable` is false only for `OTHER_ORGANISATION`; an unsure web check is `OTHER_ORGANISATION`. Load the address lists first (`ensure_address_lists`). Writes: `LeadContactRepository.mark_email_of_other_organisation` (`email_status='other_organisation'`) and `settle_company_check` for a row stored `company_check_pending`; `SellerContactReach.visible` skips both statuses, so nothing writes to them, while address lookups still name the lead.
+An address enrichment finds may be the person's at another organisation than the company we know them at (a new employer, a university). `simpl_core.services.email.company_address` decides: `match_by_domain(email, CompanyOnFile)` (the company website's domain, a sister suffix, the company's name in the domain), then `CompanyAddressCheck(evidence=SqlAddressEvidence(session, customer_id=...), judge=...)`: `verdict_from_data` adds "the lead answered from it" and "a colleague at the company wrote from that domain" and answers `UNDECIDED` when only the web can tell; `verdict_from_web(judge, ...)` asks `WebCompanyGroupJudge(model_resolver=...)` (`services/email/company_group_judge`, model chain `email_domain_group` of the company-research configuration) whether the domain is the company's or its group's. `CompanyAddressVerdict.writable` is false only for `OTHER_ORGANISATION`; an unsure web check is `OTHER_ORGANISATION`, while one no model answered raises `CompanyCheckUnavailable`: leave the row `company_check_pending` and ask again later. Load the address lists first (`ensure_address_lists`). Writes: `LeadContactRepository.mark_email_of_other_organisation` (`email_status='other_organisation'`) and `settle_company_check` for a row stored `company_check_pending`; `SellerContactReach.visible` skips both statuses, so nothing writes to them, while address lookups still name the lead.
 
 ## Voice profiles and prompt layers
 
@@ -2768,13 +2772,13 @@ An address enrichment finds may be the person's at another organisation than the
   - `draft_commercial_terms_are_licensed` (`message_checks/commercial_claims`, also registered as the ladder's `commercial_claims_grounded`; binds `content`, `subject`, `ai_context.company_brief`, `ai_context.value_props_matrix`, `gate_keys.account_responsibility_enabled`): every price, percentage, free or paid offer, trial duration or discount the draft states must appear verbatim (case and whitespace aside) in one of the brief's commercial terms, except a free-offer word, which any word of its family licenses as a whole word in a term (gratis, gratuito, gratuita, gratuiti, gratuite, free, senza costi, no cost; "a pagamento" only by itself), `commercial_terms(company_brief, value_props_matrix)`: the sentences of the two fields that state such a term (a duration with or without a trial beside it), line by line, a mapping's values as `key: value`, each once, as authority entries `{id: brief_term_<n>, kind: commercial_term, statement, scope: brief, active: true}`. Those entries are the `commercial_term` rows of the writer's authority catalog (`writing.authority_catalog`), so the writer is shown every term the check licenses, a voice profile built or not; a word only inside another word of the brief (`free` in `freelance`) licenses nothing. A walk with account responsibility on passes it to the responsibility review.
   - `draft_within_length_budget` (`message_checks/length_budget`; binds `content`, `writing_brief.length_budget`, the voice profile, `mode`, `decision_channel`, `target_language`): fails a draft longer than the budget's `max` in its `unit` (`measure`: words split on whitespace, sentences by their closing marks, characters as written; in words and sentences the closing block is left out: first the customer's own closings where the draft ends with them, line by line with their slots filled (`closing_texts(profile, *, mode, channel, language)`: the profile's `signatures` that apply to the mode and channel, and the required fixed texts that sign a message off, `is_sign_off_text`: a first line that is a sign-off and signature lines of any length after it), with a sign-off block just before them; with none there, the lines after the body that sign off with a sign-off phrase (`A presto!`, `Grazie,`, `Best regards,`) and up to four short signature lines after them, or a lone short last line such as a name; `measure(text, unit, closings=...)` takes the closings, and a closing line that is only slots matches a short signature line, never a sentence of the body). It passes a null budget, a budget with `fixed_text_exceeds`, and one with `customer_length_wins` when the profile's `voice.length` is set; the minimum is not checked. Before any of that, a draft over its channel's hard limit fails whatever the budget says (`voice_profiles/channel_limits.character_limit(mode=, channel=)`: 300 characters for mode `connection_note` or channel `linkedin_connect`); a fixed text longer than that limit, its slots counted as 20 characters, is not required there (`required_fixed_text_groups` leaves it out), and the groups required there are taken in the profile's order only while their shortest versions, with a character between two, fit the limit together (`channel_limits.groups_held_together(groups, mode=, channel=)` returns the groups held and those left out; a text that fits only with slots of 20 characters can still take a note over the limit). `LengthUnit`, `measure` and `fixed_text_length(versions, unit)` (the length a required fixed text takes: its shortest version, slots counted as filled, its closing lines left out, a version that signs a message off counting nothing) are the one owner of how a message's length is counted.
   - `draft_does_not_repeat_shared_contacts` (`message_checks/claims`; binds `content`, `writing_brief.confirm_contact`, `gate_keys.contact_extraction_emails`, `gate_keys.contact_extraction_phones`): fails a draft that writes back an email address or a phone number the lead's last message shared, other than the value `confirm_contact` names, which `draft_handles_shared_contacts` requires. Emails match case-insensitively; a phone matches on its last eight digits with any separators between them, so a country prefix written on one side only does not hide it. `draft_handles_shared_contacts` reads a phone in the draft the same way, so the two checks agree on whether a draft writes a number.
-  - `draft_is_written_to_the_lead` (`message_checks/draft_checks`; binds `content`): fails a draft that speaks to the seller or the system instead of the lead, or leaves a placeholder unfilled (`placeholders_in`). A row that binds the text alone reads only a bracket that says what to insert (`[inserire …]`, `[insert …]`, `[todo]`, `[placeholder]`) and a doubled brace (`{{…}}`). A row that binds the voice profile, or `thread_messages` and `listed_facts` together, reads every slot (`voice_profiles/slots.SLOT`: `[x]`, `{x}` or `{{x}}`, the one slot grammar the fixed-text match and `asks_a_question` read too) whose words hold a letter, no link or address, and that is no link's text (`[Nome]`, `[link call]`, `[PDF]`, `{allegato}`, `{{first_name}}`), and those inputs narrow it: with the voice profile, `mode`, `decision_channel` and `target_language` (as `draft_follows_fixed_text` binds them) a slot a required fixed text keeps as written passes and waits for the seller, unless the row also binds `slot_values` and it holds the value the slot names: then the writer was to fill it and the draft fails. `slot_values` maps the kinds of `voice_profiles/slots.SLOT_KINDS` (`lead_first_name`, `lead_last_name`, `lead_company`, `lead_role`, `seller_name`, `seller_company`, `booking_link`) to a string or null; `slots.slot_kind(slot)` reads which kind a slot names from a small Italian and English table, case and accents aside (`[Nome]`, `{{first_name}}`, `[link]`), and a slot it does not know (`[PDF]`, `[link alla presentazione]`) waits for the seller like one whose value is null; with `thread_and_channels_build.thread_messages` and `listed_facts` (each a text or `{excerpt, title}`) a bracket they hold word for word passes (a `[sic]` the lead typed, a bracketed title in a fact; a `[sic]` the draft adds to a quote fails). `fixed_text_slots_left_open(content, profile, *, mode, channel, language, slot_values=None)` returns the slots a draft keeps open inside its required fixed texts, for the seller's task, leaving out those whose value `slot_values` holds. `draft_follows_fixed_text`'s failure for a text with slots tells the writer that a slot whose value it was not given stays as written, so dropping it is never the way out. `draft_has_no_banned_phrases` leaves the customer's words of each fixed text out, never the writer's filling of a slot that opens or ends it.
+  - `draft_is_written_to_the_lead` (`message_checks/draft_checks`; binds `content`): fails a draft that speaks to the seller or the system instead of the lead, or leaves a placeholder unfilled (`placeholders_in`). A row that binds the text alone reads only a bracket that says what to insert (`[inserire …]`, `[insert …]`, `[todo]`, `[placeholder]`) and a doubled brace (`{{…}}`). A row that binds the voice profile, or `thread_messages` and `listed_facts` together, reads every slot (`voice_profiles/slots.SLOT`: `[x]`, `{x}` or `{{x}}`, the one slot grammar the fixed-text match and `asks_a_question` read too) whose words hold a letter, no link or address, and that is no link's text (`[Nome]`, `[link call]`, `[PDF]`, `{allegato}`, `{{first_name}}`). With the voice profile, `mode`, `decision_channel` and `target_language` (as `draft_follows_fixed_text` binds them) a slot of a required fixed text always fails, whatever its length and even when the thread or a fact holds the same bracket, and the failure tells the writer to fill it instead of removing it: a message is whole when the seller reads it. A row that binds `subject` has it read with `content`. A `slot_values` input is no longer read; with `thread_and_channels_build.thread_messages` and `listed_facts` (each a text or `{excerpt, title}`) a bracket they hold word for word passes (a `[sic]` the lead typed, a bracketed title in a fact; a `[sic]` the draft adds to a quote fails). `fixed_text_slots_left_open(content, profile, *, mode, channel, language, slot_values=None, subject=None)` returns the slots of its required fixed texts a draft keeps open, for a host to name to the seller what the last rewrite still left, leaving out those whose value `slot_values` holds (by the kinds of `voice_profiles/slots.SLOT_KINDS`, read by `slot_kind`). `draft_follows_fixed_text`'s failure for a text with slots tells the writer to write what each one says, never to invent a link, a document, a date or a figure; a text without the lead's name (`[Nome]`, `[Cognome]`) follows it too, for a lead whose name the writer was not given. `draft_has_no_banned_phrases` leaves the customer's words of each fixed text out, never the writer's filling of a slot that opens or ends it.
   - `answer_ask` (`message_checks/call_ask`; binds `ask_made` and `writing_brief.ask`): the draft's `ask_made` is the brief's `call` or `reach` objective. A fixed text that invites to a call (`voice_profiles/asks.invites_to_a_call(fixed_text)`: a sentence that asks, as `asks_a_question` reads it, and names a call or a meeting, in Italian or English; `tutto ok?` or `Hai visto la demo?` asks and invites to nothing) stands in for the ask only of a `call` with purpose `sales` or `discovery` (`voice_profiles/asks.fixed_text_makes_the_ask(objective, purpose)`, which the host's ask resolver reads too; the text is the one `fixed_text_asking_for_a_call` names): a brief whose ask carries a `fixed_text` for any other ask fails, since the host credits that ask from the text alone. A row whose config sets `none_fails_an_ask: true` (it binds `writing_brief.offer_times` too) also fails a draft that asks for a call or for who would take one where the brief asks for nothing and offers no times (design §3.6); times offered with no ask are proposed, which `reply_times` judges, and a cold first message's close (`no_ask_reason` `first_touch`, a question or a light invitation to talk) is not judged (ENG-1273). Without the config a `none` ask passes, as ledger versions before the typed brief expect.
   - `draft_plan_links_the_fact_to_an_offer` (`message_checks/draft_checks`; binds `message_plan` and `writing_brief.may_use`): a `cold_outreach` plan's `link` is `{fact_id, offer_id, why}`, with a non-blank reason and an offer of `may_use.offer_ids` (null when it lets none in; not judged against a brief with no `may_use`). The fact is `draft_plan_uses_listed_ids`'s: it reads `link.fact_id` and `link.offer_id` beside `fact` and `offer`, and requires a cold plan to name a fact only when `listed_fact_ids` holds one (a follow-up is often written with none, on the brief's angle).
   - `draft_fits_a_post_comment` (`message_checks/post_comment`; binds `content` and `mode`): a draft in mode `post_comment` is 15 to 60 words, every word counted as posted, with no link, web or mail address, @mention or hashtag (`links_or_handles`); `post_comment_problems(content)` gives each rewrite instruction. A draft in any other mode passes. A comment carries none of the customer's fixed texts and signatures: `voice_profiles/channel_limits.carries_customer_texts(mode=, channel=)` is false for mode or channel `post_comment`, and `applicable_fixed_texts`, `applicable_signatures` and `required_fixed_text_groups` return none there, so the writer's input, `draft_follows_fixed_text`, the length check's closings and the length table read the same rule.
   - `reply_times` (`message_checks/call_ask`): besides every listed time being in the text and as many listed as the brief offers, it fails a listed time that is not one of `writing_brief.offer_times`. A listed time is read for its day of the month, weekday, hour and minute (`stated_moment`, in Italian, English, French, German, Spanish and Portuguese; a dotted pair right after a weekday or `il` is a date when its second number can be a month, `il 4.12`, `venerdì 10.10`, and an hour otherwise, `venerdì 10.30`; after `alle`, `ore`, `h` and the like the minutes may follow a comma, `alle 10,30`, and after `alle`, `ore`, `dalle`, `às`, `a las` two digits from 00 to 59 joined by `e` or `y` are the minutes, `alle 10 e 30`, `a las 10 y 30`; an hour written without minutes is on the hour, and one with a part of an hour in words, `e mezza`, states no minute); it matches an offered time when every part it states agrees with it in the offered zone, its minute included (`StatedMoment.agrees_to_the_minute`; `agrees_with` leaves the minute out). A time in the optional `lead_proposed_times` input (ISO instants or `{start, timezone}`) is an acceptance, not an extra, and a draft that takes one need not list the offered times; a day the lead agreed with no hour is a `{day: "YYYY-MM-DD"}` entry with no `start`, and takes a listed time that names that day (its date or its weekday) and no hour, without standing in for the offered hours. With the optional `seller_draft_text` input (the seller's own unsent draft, its quoted lines left out), a listed time written word for word in it, whitespace and case aside, is the seller's and not an extra, however it is written and whatever the seller's time zone. A listed time that states no day and no hour is not judged. A row that binds `lead_proposed_times` judges a brief with no `offer_times` too: it fails any listed time that is not the lead's, and passes a draft that lists none. Its feedback names the offered times by their `label`, by their instant when they carry none; a row that also binds `writing_brief.ask` tells a draft whose brief asks for no call or reach to name no day and no hour, where it would otherwise tell it to ask which day suits the lead.
 - **Drafting stage** (`services/outreach/message_drafting`): what `outreach_message_drafting` runs in both hosts: `keep_best_reading.KeepBestReadingProducer`, the stage's gate keys (`stage_keys.DRAFTING_STAGE_KEYS`: `reading_situation`, `house_style`, `decision_channel`, `account_responsibility_enabled`, `voice_profile`), the reader's payload (`reading.reader_payload`, whose `thread` is the conversation a response answers, `[]` when the caller passes none, and which carries the `brief`'s `ask`, `offer_times` and `confirm_contact`, so a close that makes the ask is never read as a pitch to drop; `reading_unavailable`) and the `writing_brief` resolver. `walk.walk_message_drafting(db, entry, *, surface, writer_input, run_agent, correlation_id, record=True)` walks the stage from the active ledger for a message with no thread (the ICP studio): the host passes the upstream surface (whose `voice_profile_lookup` holds the profile `writer_input` carries), a `writing.WriterInput` and a `run_agent` port, and gets the kept draft, the review's verdict and the reading. The writer is given `writer_payload(writer_input)` plus the rewrite loop's `fix_feedback` and `reader_changes`; the checks read the same input: `ThreadlessDraftFacts` is built from its people and brief prose, the writer's authority catalog is put on the thread build (`thread_and_channels_build.authority_catalog`, which `draft_plan_uses_listed_ids` binds), and the writer's draft is stamped with the facts it was shown (`listed_fact_ids`, and `listed_facts` as `{excerpt, title}` for `draft_is_written_to_the_lead`). `draft_message` always runs `message_writer` (there is no `writer_agent_id` any more): a customer's cheaper or stronger model is one of its `model_variants`, selected by its `model_variant_key` on the surface the host passes (the ledger's key reads `voice_profile_lookup.writer_model_chain`), and the engine caps the rewrites at that variant's `max_iterations`. `run_agent` is a `walk.AgentRunner`: `async def run_agent(agent_id: str, payload: dict[str, Any], *, model_variant: str | None, last_iteration: bool) -> dict[str, Any] | None` (`None`: the agent gave no answer). `model_variant` is the variant the walk selected for that agent (`None`: its own settings) and `last_iteration` says the call is the last rewrite its fix cap allows (the `escalate_on_last_iteration` variant); the host passes both on to `execute_agent` / `execute_agent_stream` and never picks a definition itself. A message whose situation has no reader section (`reading_situation` `None`: every mode outside a cold first touch, a response and a nudge, the escalation ladder's modes included) is drafted, checked and ends unread; nothing in the stage requires a situation of `SUPPORTED_SITUATIONS`, only `drafting_pipeline`'s routing reads them. **Reader holdout:** a host that sets `domain_inputs["reader_holdout_share"]` (`drafting.READER_HOLDOUT_SHARE_INPUT`, a share from `0` to `1` read with `drafting.reader_holdout_share`, which reads anything unreadable as `0`) has that share of conversations skip the reader: `reading_situation_key` returns `None` for a conversation `drafting.in_reader_holdout(ulc_id, share)` places in the holdout (a hash of the conversation id, so one conversation stays in one arm and the arm can be recomputed when outcomes are measured) and logs `message_drafting.reader_holdout` with the situation it skipped. A draft with no conversation (the ICP studio's) is never held out; `0` or absent holds nothing out. It is a host setting, not a ledger version, so it turns off without rolling back the ledger. The brief the stage's checks read is `stage_keys.drafting_brief(brief)`: `must_acknowledge`, `ask`, `length_budget`, `confirm_contact`, `may_use` and `calendar_link` null, `share_call` false and `offer_times` empty unless the brief says otherwise. The walk resolves the stage's `gate_keys`, `ai_context` and `journey_log` thread-less (`threadless_resolvers`; a thread fact the stage's routing reads off the outreach walk answers as no thread does, `NO_THREAD_GATE_KEYS`: `vendor_pitch_turn` is `False`; `gate_keys.contact_extraction_emails`, `contact_extraction_phones` and `lead_proposed_times` are empty there, since no lead message is answered, and `seller_draft_text` and `slot_values` are null, since no seller draft is on a thread and no slot value is stated) for its own length through `agent_framework.resolvers.base.scoped_resolvers`, which shadows registered names inside a block without registering anything, so it runs beside any process's own resolvers.
-- **The writer's input** (`services/outreach/message_drafting/writing`, pure, deterministic: the same input gives the same payload on every run): `writer_payload(writer_input: WriterInput) -> dict` is the one builder of what `message_writer` reads, beside `reader_payload`; every caller of the writer goes through it. `WriterInput` (frozen): `brief` (the writing brief), `channel` (the decision's), `language` (the thread build's `target_language`, which the fixed-text checks read), `people` (`MessagePeople(lead, company, sender, sender_role, sender_app_language)`, the names the greeting check reads, the seller's role for a signature and the language the seller reads the app in, `sales.user.ui_language`, which a note to the seller such as `seller_task` is written in, never the message: ENG-1566), `thread` (`ThreadMessage(sender: lead|seller, sent_at to the minute, body, channel)`, oldest first; `writer_thread(builder)` reads it off the thread build, the seller's and colleagues' messages as `seller`, system rows left out), `channel_has_history` (`channel_has_history(builder, channel)`), `conversation` (`ConversationFacts.from_builder(builder)`: `lead_spoke_last`, `current_turn_kind`, `unanswered_count`, `channel_switch_at` (`standard_work.UNANSWERED_MESSAGES_DONE`, the count from which another channel is worth more: a host's conditions compare `unanswered_count` against it with `gte_key` rather than write the number), `lead_came_interested`, and `call_context`, `open_call`, `lost_context`, `inbound_context`, `inbound_playbook`, `seller_absence`, `seller_draft`, `vendor_pitch` as the thread build gives them; never the strategy directive), `voice_profile` (the lookup's, `None` when none is built), `style_precedence`, `voice_guides` (`ScopedPromptLayers`, read only without a profile), `facts` (the fact list with ids: research and signals, then `drafting_facts`), `seller_authority` (the seller's approved entries) and `company_brief` / `value_props_matrix` (exactly as `ai_context` resolves them for the commercial-terms check). `THREAD_BUILD_FIELDS` lists the thread-build paths these read, what a host's `writer_view` projection holds. The payload's keys, always all present and in this order, are `WRITER_PAYLOAD_FIELDS` (each with why the writer needs it): `writing_brief` (`stage_keys.drafting_brief` of the brief), `channel`, `channel_facts` (`{has_history, lead_replied}`), `people` (`{lead, company, sender}`), `thread`, `conversation`, `house_style`, `style_precedence`, `voice` (`{properties: {name: text}, style_rules: [text]}`, no quotes or sources; `None` without a profile), `content_rules` (`content_rules_for`), `fixed_texts` (`draft_checks.required_fixed_text_groups` of the profile through `fixed_texts_for_the_ask`: one list of versions per required text, for the mode, channel, language and ask, exactly what `draft_follows_fixed_text` requires), `signatures` (`applicable_signatures`), `voice_guides` (the scoped layers by name, only without a profile, else `None`), `facts` (each without its `None` fields) and `authority_catalog` (`{id, kind, statement}`, and `quote` on a profile offer or case: the template text it was read from, in the customer's own words). Never in it: the whole context, the decision, the understanding verdicts, the raw layers beside a profile, the profile's `ignored_instructions`, the voice's quotes or sources. **`may_use`**: a brief carrying `may_use` (`{offer_ids, case_ids, fact_ids}`) is shown only the offers (`kind: offer`) in `offer_ids` and the cases (`kind: proof`) in `case_ids`, the brief's commercial terms only when `offer_ids` is not empty, the seller's other entries always; every fact when the writer's plan picks it (a cold first touch, `is_cold_first_touch`, or a `connection_note`), else only `fact_ids` and `angle.evidence_id`; a `selling` content rule only when it may use an offer or a case. A brief without `may_use` (every brief before the typed brief is live) is shown what the writer read before: every offer, case, term, fact and rule; an empty `may_use` lets nothing in. `authority_catalog(*, seller_entries, voice_profile, company_brief, value_props_matrix) -> list[dict]` is the one authority catalog (the seller's active entries, the profile's offers and cases, `profile_authority_entries`, then `commercial_terms`): a host's thread build, its plan-ids check and reply confidence read the same one the writer is shown a slice of (`writer_authority_catalog(catalog, may_use)`). Sizes on the recorded-like fixtures (`tests/test_outreach_writer_payload.py`): a reply with `may_use` about 5k characters, the same reply without `may_use` about 12.6k (every one of 10 offers, 20 cases and 12 facts), a cold first touch about 7k, a cancellation about 4.3k; the whole profile alone is about 19k. `WriterInput.now` (default `None`) is the walk's clock (the thread build's `current_datetime`, pinned on a replay), the payload's `now`, what relative days are counted from. `WriterInput.seller_hint` (default `None`) carries what the seller asked of this message in their own words (a regenerate with a hint, a studio direction) to the payload's `seller_hint`: the writer follows it for the wording, within the brief. The checks read the writer's brief except one rule, `length_budget.brief_for_the_checks(brief, *, has_voice_profile)`: a budget the customer's voice may set (`customer_length_wins`) is null for the checks while no profile is built; the ICP studio's walk applies it, as outreach's walk does through `brief_with_length_budget(for_checks=True)`.
+- **The writer's input** (`services/outreach/message_drafting/writing`, pure, deterministic: the same input gives the same payload on every run): `writer_payload(writer_input: WriterInput) -> dict` is the one builder of what `message_writer` reads, beside `reader_payload`; every caller of the writer goes through it. `WriterInput` (frozen): `brief` (the writing brief), `channel` (the decision's), `language` (the thread build's `target_language`, which the fixed-text checks read), `people` (`MessagePeople(lead, company, sender, sender_role, sender_app_language, sender_website)`, the names the greeting check reads, the seller's role for a signature and the language the seller reads the app in, `sales.user.ui_language`, which a note to the seller such as `seller_task` is written in, never the message: ENG-1566), `thread` (`ThreadMessage(sender: lead|seller, sent_at to the minute, body, channel)`, oldest first; `writer_thread(builder)` reads it off the thread build, the seller's and colleagues' messages as `seller`, system rows left out), `channel_has_history` (`channel_has_history(builder, channel)`), `conversation` (`ConversationFacts.from_builder(builder)`: `lead_spoke_last`, `current_turn_kind`, `unanswered_count`, `channel_switch_at` (`thread_counts.UNANSWERED_MESSAGES_DONE`, the count from which another channel is worth more: a host's conditions compare `unanswered_count` against it with `gte_key` rather than write the number), `lead_came_interested`, and `call_context`, `open_call`, `lost_context`, `inbound_context`, `inbound_playbook`, `seller_absence`, `seller_draft`, `vendor_pitch` as the thread build gives them; never the strategy directive), `voice_profile` (the lookup's, `None` when none is built), `style_precedence`, `voice_guides` (`ScopedPromptLayers`, read only without a profile), `facts` (the fact list with ids: research and signals, then `drafting_facts`), `seller_authority` (the seller's approved entries) and `company_brief` / `value_props_matrix` (exactly as `ai_context` resolves them for the commercial-terms check). `THREAD_BUILD_FIELDS` lists the thread-build paths these read, what a host's `writer_view` projection holds. The payload's keys, always all present and in this order, are `WRITER_PAYLOAD_FIELDS` (each with why the writer needs it): `writing_brief` (`stage_keys.drafting_brief` of the brief), `channel`, `channel_facts` (`{has_history, lead_replied}`), `people` (`{lead, company, sender}`), `thread`, `conversation`, `house_style`, `style_precedence`, `voice` (`{properties: {name: text}, style_rules: [text]}`, no quotes or sources; `None` without a profile), `content_rules` (`content_rules_for`), `fixed_texts` (`draft_checks.required_fixed_text_groups` of the profile through `fixed_texts_for_the_ask`: one list of versions per required text, for the mode, channel, language and ask, exactly what `draft_follows_fixed_text` requires), `signatures` (`applicable_signatures`), `voice_guides` (the scoped layers by name, only without a profile, else `None`), `facts` (each without its `None` fields) and `authority_catalog` (`{id, kind, statement}`, and `quote` on a profile offer or case: the template text it was read from, in the customer's own words). Never in it: the whole context, the decision, the understanding verdicts, the raw layers beside a profile, the profile's `ignored_instructions`, the voice's quotes or sources. **`may_use`**: a brief carrying `may_use` (`{offer_ids, case_ids, fact_ids}`) is shown only the offers (`kind: offer`) in `offer_ids` and the cases (`kind: proof`) in `case_ids`, the brief's commercial terms only when `offer_ids` is not empty, the seller's other entries always; every fact when the writer's plan picks it (a cold first touch, `is_cold_first_touch`, or a `connection_note`), else only `fact_ids` and `angle.evidence_id`; a `selling` content rule only when it may use an offer or a case. A brief without `may_use` (every brief before the typed brief is live) is shown what the writer read before: every offer, case, term, fact and rule; an empty `may_use` lets nothing in. `authority_catalog(*, seller_entries, voice_profile, company_brief, value_props_matrix) -> list[dict]` is the one authority catalog (the seller's active entries, the profile's offers and cases, `profile_authority_entries`, then `commercial_terms`): a host's thread build, its plan-ids check and reply confidence read the same one the writer is shown a slice of (`writer_authority_catalog(catalog, may_use)`). Sizes on the recorded-like fixtures (`tests/test_outreach_writer_payload.py`): a reply with `may_use` about 5k characters, the same reply without `may_use` about 12.6k (every one of 10 offers, 20 cases and 12 facts), a cold first touch about 7k, a cancellation about 4.3k; the whole profile alone is about 19k. `WriterInput.now` (default `None`) is the walk's clock (the thread build's `current_datetime`, pinned on a replay), the payload's `now`, what relative days are counted from. `WriterInput.seller_hint` (default `None`) carries what the seller asked of this message in their own words (a regenerate with a hint, a studio direction) to the payload's `seller_hint`: the writer follows it for the wording, within the brief. The checks read the writer's brief except one rule, `length_budget.brief_for_the_checks(brief, *, has_voice_profile)`: a budget the customer's voice may set (`customer_length_wins`) is null for the checks while no profile is built; the ICP studio's walk applies it, as outreach's walk does through `brief_with_length_budget(for_checks=True)`.
 - **The ask and the length of a message** (`services/outreach/call_ask`, `services/outreach/length_budget`, pure; moved from simpl-outreach so the outreach walk and simpl_api's ICP studio stamp the same brief). `resolve_call_ask(*, state, stop_intent, directive, exchange_allowed, lead_said_yes, meeting_booked, vendor_pitch_reply) -> CallAsk` is the one owner of whether a message asks (rule table in the module docstring): `state` is the classifier's reading of the lead's turn, `None` for an outbound turn (a first touch, a nudge, a studio message), which asks the directive's objective and purpose, else a `call` about the offering (`sales`); a stop intent, a vendor's pitch, a refusal, "we already use X", a meeting that stands, a scheduling request and the answering-first states ask nothing, each with its `NoAskReason`. `CallAsk(objective, purpose, no_ask_reason, fixed_text)` with `as_brief()` / `from_brief()` is the brief's `writing_brief.ask`; `NoAskReason` includes `intent_asks_nothing`, the reason `message_intents.ask_after_intent` writes, so a removed ask reads back. On the decision: `replies_to_a_followed_referral(decision)` (a `referral_reply` on a close, or beside a `target_change` that names the colleague by address, profile or name alone: `colleague_referred`), `defers_the_conversation(decision)` (a Monitoring park, `requested_send_at`, or `follow_up_plan.kind` `deferred`: `deferred`), `ask_for_recipient(ask, *, team_inbox)` (a shared inbox naming no one is asked `reach`), `ask_for_message(ask, *, mode, channel, language, voice_profile)` (a mode of `asks.NO_ASK_MODES` asks nothing; a sales or discovery call ask carries the profile's required call invitation as `fixed_text`, settled again from the profile it is given, so a stored ask never keeps a text the profile no longer holds), `ask_for_first_touch(ask, *, brief, builder)` (a cold first message, `drafting.is_cold_first_touch` on the brief and the thread build, asks for nothing, `FIRST_TOUCH_ASK` with reason `first_touch`: the house style ends it on a light invitation to talk and the call is asked once the person answers, ENG-1273; whatever the turn read, except a call the customer's fixed text makes; the host drops the times) and `ask_made_in(content, ask, *, declared)`. `length_budget.BUDGET_TABLE` holds every length (`LengthBudget(unit, maximum, minimum, customer_length_wins, fixed_text_exceeds)`, first matching `BudgetRow` of a `MessageSituation`): the invitation note's 300 characters, a comment under a post (mode `post_comment`, `channel_limits.POST_COMMENT_MIN_WORDS` to `POST_COMMENT_MAX_WORDS` words, 15 to 60, which no customer length replaces), the gold style's 60 to 100 words, and each channel's ceiling (LinkedIn 130 words, email 150), which the customer's voice replaces; no row reads the situation (a reply, a follow-up after silence, a confirmation), ENG-1392; `length_budget_for(situation, *, voice_profile, ask, language)` flags a budget the required fixed texts fill; `brief_with_length_budget(brief, *, channel, builder, lookup, writes_house_style, for_checks=False)` stamps `writing_brief.length_budget` (replacing any stored one): the writer's, or with `for_checks` the one `draft_within_length_budget` holds, null where the voice may set the length and the lookup has no profile. Hosts stamp the turn's ask and times, then the message's ask (`ask_for_message`, then `ask_for_first_touch`), then the length, in that order: the ask decides which fixed texts take up the budget. Where an agent sets the ask (`models/strategy/message_ask.MessageAsk`: `objective`, `purpose` with a call, `times` with a call, `reason` with nothing, one of `AGENT_NO_ASK_REASONS`; the company planner's `PlanStep.ask`), the agent's ask is held to one set of floors, `floor_for(*, state, stop_intent, vendor_pitch_reply, meeting_booked, exchange_allowed, answering, cold_first_touch) -> AskFloor` (`no_ask`: an opt-out, a vendor's pitch, a refusal, a booked call or its logistics, a sender that is not a prospect, an auto-reply or a meeting that stands, then a cold first touch (ENG-1273), ask nothing; `exchange_allowed`; `times_allowed`: times, and with them the booking link, only in a message that answers a person who wrote, with no floor emptying its ask). `ask_past_floor(ask, floor) -> str | None` says why an ask goes past it: the plan check refuses a planner's step for it (`step_ask_past_floor`, the floor as the check knows it: `plan_body_check.step_floor`, the branch's next step answers only on a connection read as an answer, its first message on a connection the identity never wrote on is a cold first touch, an exchange is checked with `ask_guard.exchange_ask_allowed_for`), and the walk returns a due step past it to the planner (receipt reason `ask_past_floor`, read at once), never rewriting a planner's ask. An agent deciding at the walk is shown the floor and held to it: `ask_floor(ask, floor) -> CallAsk` gives the floor's reason whenever the floor empties the ask, over the agent's own reason, else the agent's ask, an exchange not allowed now asked as discovery, and logs `call_ask.floor_applied` when it changes the agent's ask; `times_held(ask, held, floor)` is whether the message proposes times. A continued branch whose message or email step still to come was stored with no ask is refused (write a new branch) and is not held to its window (`LiveBranch.waiting`); its other asks are left to the walk, since its current step may already have gone out. `AskObjective` and `NoAskReason` are defined in `models/strategy/message_ask` (ENG-1392).
 - **Message intents** (`services/outreach/message_intents`): what a message is for, one row each of the outreach policy's `message_intent` catalog (a `catalog_entry`, see Catalogs above), registered as `MessageIntent` on import of the module, which a process that publishes or reads the catalog imports. A row's entry `id` is its name, one of the closed `IntentName` list (`other` included: legal for any state and mode, it names no writer mode, and a brief that picks it is a missing intent; `comment_on_post` is a public comment under the person's own post, whose row names the writer mode `post_comment`); its `spec` holds `states` (the classifier's states it is legal for, `outbound` for a walk that answers no turn of the lead, or `any`), `modes` (writer modes of `asks.WRITER_MODES`, or `any`), `ask_effect` (`keep` | `remove`), `may_sell` (`no`, nothing from `may_use`; `allowed_offers`, offers but no case; `allowed_offers_and_cases`; `yes`; quote `"no"` and `"yes"` in YAML, which reads them as booleans), `writer_mode` (one of its modes; none for `other`) and `writer_section` (`v<n>/outreach/intent-<name>`). Refused at publish: a name outside the list, a spec that repeats `name`, a section or writer mode that disagrees, `other` restricted. `load_intent_catalog(loader) -> IntentCatalog` reads the pinned version's rows (`IntentCatalog.of(rows)` refuses a catalog without `other`). Pure: `legal_intents(catalog, *, state, mode=None) -> tuple[IntentName, ...]` (the rows legal for the state and, when given, the mode; always ends with `other`); `ask_after_intent(catalog, *, intent, ask) -> dict | None` (code's ask, `resolve_call_ask`'s as the brief carries it, kept, or for a `remove` intent an ask for nothing with `no_ask_reason` `intent_asks_nothing`; an ask for nothing keeps its own reason and no intent adds an ask; the host drops the times with a removed ask); `writer_mode_for(catalog, *, intent, decided_mode) -> str` (the intent's writer mode, the decision's for `other`); `brief_intent_fits(catalog, *, intent, state, mode, may_use) -> IntentFit` (`fits`, `problems` of `IntentProblem`: `no_intent`, `unknown_intent`, `not_in_catalog`, `state_not_legal`, `mode_not_legal`, `sells_where_it_may_not`, `cases_where_it_may_not`; `missing_intent`; `reasoning`). `log_intent_fit(fit, **labels)` logs `message_intent.missing` and `message_intent.does_not_fit` (info), what the share of `other` and of legal picks is measured from while the intent is advisory. Every row also states its `purpose` (one line, required): `intent_choices(catalog, *, state)` gives the legal intents as `[{intent, purpose}]` for the orchestrator's input, so what each intent means lives in the ledger rows, not in prompt text (the decide prompts are over their size limits). The brief's `angle` is typed: `MessageAngle(purpose, evidence_id=None)`, read with `angle_from_brief(value) -> MessageAngle | None` (no mapping or no purpose: `None`, never raised on); `writer_payload` lets the `evidence_id` fact in beside `may_use`. The strategy layer's typed angle (#536) replaces the model in the same two fields.
 - **Writing monitor** (`services/outreach/writing_monitor`): the writing system's daily health report, read-only. `await build_writing_report(db, ReportWindow(start, end), *, reader_holdout_share=0.0, time_critical_ceiling=0.05) -> WritingReport` reads every drafting stage (`message_drafting_stage`, `write_verify_stage`) whose node run opened in the window and attributes every other fact by id, never by time: the stage's node runs by `parent_node_run_id`, the walk's briefs, voice profile lookup and classifier by `pipeline_run_id`, the journey rows by `payload.action_agent_prompts.pipeline_run_id` and the seller's events by `action_id` (`repositories/outreach/drafting_stage_reads.DraftingStageReads`). `load_drafting_stages(db, window)` returns the `DraftingStage` records; `measure_writing_report(stages, window, ...)` measures them, pure. The report holds `failed_reviews` (final failed reviews by disposition, and those sent or queued with no person's approval or `user.action.*` event: must be 0), `held` (failed final reviews by writer mode, scheduling/confirmation/cancellation against the ceiling), `writer_calls` (per stage, by agent and variant; the escalated share), `notes` (notes that refuse code's call ask, or propose one where it asks nothing: `notes_refuse_a_call`, `notes_propose_a_call`), `holdout` (both arms of the reader holdout, recomputed with `in_reader_holdout` at the share the caller passes: the database does not record it) and `intents` (`present` false until a brief names an intent; then `brief_intent_fits` against the walk's pinned catalog). `breaches()` lists each `Breach(rule, text)`: `BreachRule.FAILED_REVIEW_SENT` (the zero rule), `TIME_CRITICAL_CEILING` and `HOLDOUT_SHARE` (a share that does not match the walk's); `ReportWindow.of_day(day)` is one UTC day; `summary()` gives one line per measure under 200 characters; `as_markdown()` the whole report with the walks. A writer call's model variant is the one its row records (`agent_runs.model_variant`); on a row written before that column it is read from the walk's pinned `message_writer` definition (`node_runs.config_version_id`, read through a manifest-scoped `Loader`, never resolved), the walk's `model_variant_key` value and the call's `iteration_index`: the call whose index reaches the selected variant's cap is the escalated one.
@@ -2882,7 +2886,7 @@ service = await get_connected_email_service(
   - `provider_pending`: no preset or redirect rule matches the domain and no `servers` were given. A provider request is opened or joined (`request_opened` is true once per domain: the caller tells the team). **No password is sent anywhere or stored.**
   - `wrong_password` (with the preset's `app_password_url`), `wrong_servers` (servers the seller confirmed do not resolve, are not public or use a port we refuse), `unavailable`, `rate_limited` (`connect_rate_limit` setting), `invalid_email`. `failed_servers` names which of IMAP and SMTP refused.
   Matching (`mailbox_presets.match_mailbox_provider`) reads the domain's MX hosts, then their reverse DNS names, against the redirect rules first and the presets second. A preset's servers always win. With no preset, `servers` (`MailboxServers(imap=, smtp=, username=None)`: what the lookup found, or the servers of an existing connection) are tried under the same endpoint rules. A connect on servers found for the address (given as `servers` or found by the address-only connect) opens no provider request: the next seller at the domain gets the same servers from the lookup. `update_mailbox_password` reconnects an existing (even revoked) mailbox, on its preset or on the servers it was connected with; `disconnect_mailbox` erases the ciphertext and revokes. Every attempt is a row in `integration.mailbox_connect_attempt` (no password).
-- **Onboarding, before the person's row exists.** `verify_mailbox(db, user_id=, email=, password=, cipher=, config=, display_name=, servers=, join_request=False)` is the connect without any row: its `VerifiedMailbox` carries the outcome, the `config` and the encrypted `credentials`. simpl_api parks them with `onboarding_choices.with_mailbox` (metadata key `mailbox`, apart from `connections`) and logs the attempt with `log_connect_attempt`; the finalize's `apply_onboarding_choices` writes the row with `save_mailbox_connection` and erases the parked password from the draft.
+- **Onboarding, before the person's row exists.** `verify_mailbox(db, user_id=, email=, password=, cipher=, config=, display_name=, servers=, join_request=False)` is the connect without any row: its `VerifiedMailbox` carries the outcome, the `config` and the encrypted `credentials`. simpl_api parks them with `onboarding.choices.with_mailbox` (metadata key `mailbox`, apart from `connections`) and logs the attempt with `log_connect_attempt`; the finalize's `apply_onboarding_choices` writes the row with `save_mailbox_connection` and erases the parked password from the draft.
 - **Mailbox log** (`services/email/mailbox_log.py`, migration `20261021_mailbox_attempt_kind_detail.sql`): `integration.mailbox_connect_attempt` is the mailbox's durable log. `kind` is `connect` (every connect or password update, invalid and rate-limited ones included; the connect rate limit counts only `connect` rows it did not refuse), `sync` (an IMAP read or login that failed during a sync), `send` (a send whose login or Sent copy failed), `revoked`, or `auto_resolve` (one row per waiting seller, `detail` = the run's `as_text()`). `reason` is the machine code; `detail` is the readable account: which server and port (`IMAP imap.example.com:993 tls during list_emails: ...`), what it answered, which step failed, the folders found. Never a password or message content. `record_mailbox_event(db, MailboxLogSubject(...), kind=, outcome=, reason=, detail=)` is best effort; connect rows are not (the rate limit depends on them). `MailboxConnectionHealth.record_auth_failure(kind, detail)` and `record_failure(kind, reason, detail)` are how `ImapSmtpEmailService` reports; `UserConnectionMailboxHealth` needs the `subject`.
 - **Provider requests** (`services/email/mailbox_provider_requests.py`): one open `mailbox_provider_request` per domain, its waiting sellers in `mailbox_provider_request_waiter`, and `discovery` hints for the admin (SRV records and Thunderbird's provider database, `mailbox_discovery`; no password involved). A request opens only when nothing names servers for the address (`provider_pending`) or the seller asks (`request_provider(db, user_id=, email=, ...)`, which takes `fetch_config=`, `check_names=` and `transport=` like the connect). An ask whose own address lookup finds servers stores them under `discovery[ADDRESS_SERVERS_KEY]` (`"address_servers"`, `ServerChoice.as_hint()`: `source`, `imap`, `smtp`, `username_format`). `resolve_provider_request(session, request_id, NewPreset(row) | ExtendPreset(key, suffixes) | ExtendRedirect(key, suffixes), settings=, resolved_by=)` applies it, refuses one that would not match the request's MX hosts (`ProviderRequestError`), closes the request and returns the waiters to email; the caller then calls `mark_waiters_notified`. `dismiss_provider_request` closes one without a preset.
 - **Auto-resolve** (`services/email/mailbox_auto_resolve.py`): `auto_resolve_provider_request(db, request_id, resolved_by=, transport=None, discover=discover_provider_hints)` builds a preset from fresh public sources (Thunderbird's database, then SRV records), picks the MX hosts' common parent as its suffix, checks both servers without a password (public addresses, certificate verified, a password login offered: `imap_client.imap_server_capabilities`, `smtp_client.smtp_server_auth_methods`), then saves it with `resolve_provider_request`. It never raises for a provider it cannot resolve: the returned `AutoResolveReport` has one `AutoResolveStep` per step, `ok`, `resolved` (the waiters to email, as for a manual resolution) and `as_text()`, the Markdown log an admin pastes into an agent chat. No session is held during network IO. `discovery` also carries `providers` (each database domain's display name and help page). When the public sources know nothing and the request holds `address_servers`, the failed `discover` step says there is nothing to set up (those servers serve the address without a preset; dismiss the request), and `as_text()` lists them.
@@ -2893,7 +2897,7 @@ service = await get_connected_email_service(
 - **It never changes the seller's mail.** Reads use EXAMINE and `BODY.PEEK`; the only write is the copy of a sent message `APPEND`ed to Sent (a failure there is logged, never retried by sending again). `search_emails`, `mark_as_read` and `mark_as_unread` raise.
 - **Failed logins.** A refused login is counted on `connection_metadata.mailbox_auth_failures`; at the `auth_failures_before_revoke` setting the row is marked `revoked` (reason `mailbox_auth_failed`) and `StaleMailboxConnectionError` is raised: a `StaleComposioConnectionError`, so `stale_connection_from_error` and simpl_flow's handling treat it as "marked, only the seller can fix it, no alert". A login that works resets the count.
 - **Connections.** One IMAP connection per service object, closed after `imap_idle_close_seconds` unused or by `await service.aclose()` (a no-op on the HTTP adapters); each send opens its own SMTP connection.
-- Which integrations count as email: `integration_configuration.category = 'email'` (`UserConnectionRepository.list_active_email_connections()` and `get_most_recent_active_email_provider()` without `allowed_slugs`), and in code `EMAIL_PROVIDER_SLUGS` (`services/email/schemas.py`) for "is this thread an email thread".
+- Which integrations count as email: `integration_configuration.category = 'email'` (`UserConnectionRepository.list_active_email_connections()` and `get_most_recent_active_email_provider()` without `allowed_slugs`), and in code `EMAIL_PROVIDER_SLUGS` (`schemas/email_provider.py`) for "is this thread an email thread".
 
 ## Entity deduplication
 
@@ -3055,7 +3059,8 @@ simpl_flow's conversation processor runs it before the reconciler, every 15 minu
   the lead's claim: the reconciler reaches a lead only through its claim's turn, which may
   not come (see below);
 - it asks the profile of a connected parked lead with a LinkedIn URL and no role on file
-  through `ProfileReads` (`ResearchProfileReads`: the research API, no seat, so Olostep),
+  through `ProfileReads` (`services.osint.entity_resolution.ResearchProfileReads`: the
+  research API, no seat, so Olostep),
   at most once in `READ_AGAIN_AFTER` (7 days) per lead, `READS_PER_PASS` per pass.
 
 The reconciler still moves a parked lead whose claim comes up, but a claim it tried waits up
@@ -3665,7 +3670,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
     a site both rows hold with one page between them is one company (`collision`);
   - else each side's own site: the crawl's stored pages (`CrawledSites`, the first
     `IDENTITY_PAGES`), or its landing page asked of the research API as a fetch
-    (`HomePageFetches`: one page, internal, source type `entity_resolution`, purpose
+    (`services.osint.entity_resolution.HomePageFetches`, a `SiteFetches`: one page,
+    internal, source type `entity_resolution`, purpose
     `entity_confirm`; one fetch a site every 7 days (`REUSE_FOR`), found under this
     week's key or last week's, so a later pass reads what an earlier one asked; a refused fetch is asked again next pass), read for
     their structure only
@@ -3716,7 +3722,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The product's claims (entity resolution, build item 11)
 
 - **Pending claims are cases** (`resolution.claims`): `PendingClaims.read` turns the pending
-  rows of `sales.unresolved_company_claim` (least recently read first, stamped) and
+  rows of `sales.unresolved_company_claim` (stamped; in order: new claims but map listings,
+  claims within their first `FIRST_VISITS` visits, new map listings, the rest, which keeps one
+  claim in `REST_SHARE`; each least recently read first) and
   `sales.unresolved_lead_claim` (never stamped: the ladder's untried first, then its
   oldest tries, `least_recently_er_tried`), `CLAIMS_PER_PASS` of each, into mentions of their ledger `source`, the consumer
   (`inbound`, `crm_blocklist`, `conversation_processor`...), named by the claim's own name
@@ -3774,8 +3782,10 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   one pointer does so only under `stage.match.one_way`, on a `ONE_POINTER` proof;
   `different` is an `Exclusion` on the claim and ends its belief (no link between the
   rows; `linked_only(finding)`: a merely linked page ends the belief and excludes
-  nothing); `one_way` and `weak` leave it believed. `MatchResearch(..., holds=)` tells a
-  consumer's hold where a claim landed. `preview_claim_pairs(db, pairs, sites)` says what
+  nothing); `one_way` and `weak` leave it believed. `MatchResearch(..., companies=, holds=)`
+  loads each row through `companies` (research's `ResearchCompanyLoader`) and tells a
+  consumer's hold where a claim landed. `preview_claim_pairs(db, pairs, sites, companies=)`
+  says what
   a pass would find, written nowhere.
 - **A company's site moving** (`services.dedup.site_moves.CompanySiteMoves(session)
   .move(moves, *, evidence)`, cleanup plan D5): the one way to rewrite
@@ -3796,7 +3806,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   rows it writes the same keys and asks nothing new.
 - **The claim's own site** (`resolution.claim_sites.ClaimSites(db, questions, sites,
   fetches).run(now=, run_id=)`): a pending claim with a site and no page has its site
-  read once (the crawl's pages, else a fetched landing page); a page it declares is a
+  read once (the crawl's pages, else its landing page, fetched and read in the same pass),
+  `PER_PASS` (2,000) claims a pass, `SITES_AT_ONCE` together; a page it declares is a
   `FoundKey` on the claim, never a field and never a row, and a real row holding it is a
   pair asked of stage 8. It merges nothing. `preview_claim_sites` counts what the crawl
   alone would find. For the judge it also reads what the site says
@@ -3810,7 +3821,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 - **The claim's own page** (`resolution.claim_pages.ClaimPages(db, questions,
   research).run(now=, run_id=)`): a pending claim that names a LinkedIn page by its name
   has that page read once, `PER_PASS` (100) claims a pass. `research` is
-  `CompanyPageResearch(requests, stored_pages, caller=)`: the claim's placeholder is
+  `services.osint.entity_resolution.CompanyPageResearch(requests, stored_pages, caller=)`:
+  the claim's placeholder is
   researched as a company (policy `company`, source type `entity_resolution`, purpose
   `entity_confirm`, no customer, one request a placeholder and day), and the company's own
   LinkedIn page, which a company research reads under the fleet's `research_linkedin`
@@ -4056,7 +4068,8 @@ the lanes after the request path answered what it could.
   simpl_flow runs no document pass. A link is a belief with no marker column (D5).
 - **The name research rung** (`resolution.name_research.NameResearchStage`,
   `stage.name_research`, off until switched on): one web search per case every 30 days, found
-  under this window's key or the last one's, through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
+  under this window's key or the last one's, through the research API
+  (`osint.entity_resolution`: `NameSearches`, `HomePageFetches`); sites a registry row holds
   become candidates, the others are read and shown to the judge as `S1..S3`
   (`site_options.HeldSites`), with no registry candidate too. Every LinkedIn page a site
   declares reaches its row; no publisher of the case's documents is a site. A search or
@@ -4115,23 +4128,30 @@ the lanes after the request path answered what it could.
 
 ### Location rules and the Nominatim query (location resolution, ENG-1562)
 
-The opening part of locations as an entity resolution kind: plain functions, with no
-table, network call or lane yet. Nothing calls them yet.
+How a location text is read, searched and linked: plain functions, with no table and no
+network call. The location lane (below) runs them on `geo.location_mentions`.
 
 ```python
 from simpl_core.services.dedup.resolution.location_answers import (
-    answer_fits_parent, link_from_answer, most_specific_code, town_search_url,
+    answer_fits_parent, link_from_answer, link_from_country_answer, link_from_region_answer,
+    most_specific_code, town_search_url,
 )
 from simpl_core.services.dedup.resolution.location_codes import checked_parent_code
 from simpl_core.services.dedup.resolution.location_query import query_url
 from simpl_core.services.dedup.resolution.location_rules import (
-    LocationLevel, LocationMention, apply_rules,
+    LocationLevel, LocationMention, LocationRule, apply_rules,
 )
 
 parent = checked_parent_code("MO", "IT")             # "IT-MO"; None for OT, VS, OG
 result = apply_rules(LocationMention("Carpi", "ITA", LocationLevel.TOWN, parent))
 url = query_url(result.query) if result.query else None   # result.country when answered
-link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
+# For the first two, link_from_answer would take a town that does not bear the name.
+if LocationRule.COUNTRY_AS_TOWN in result.rules:        # a town field, "Italy"
+    link = link_from_country_answer(answer, result.query.text, result.fallback)
+elif LocationRule.SUBDIVISION_AS_TOWN in result.rules:  # a free text, "Lombardia"
+    link = link_from_region_answer(answer, result.query.text, result.fallback)
+else:
+    link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
 # link.result or link.code, and link.verdict: is, or several for same-name towns
 answer_fits_parent(answer[0]["address"], parent)     # False under another province
 town_search_url(answer[0]["address"])                # a street's or shop's town, searched
@@ -4139,27 +4159,38 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
 
 - `apply_rules`: only a free text that is the company's own country is answered
   (`RulesResult.country`, ISO-3); a town field named like a country, another country and
-  any text of a company with no country go to the search. A country after the text is
-  dropped, gives the country a company lacks, or, when it is another one, is the country
-  searched; another one that is also a subdivision elsewhere ("Atlanta, Georgia") stays
-  in the text with no country filter. A subdivision named after the text ("Palmdale,
-  California", "Palmdale, CA", "Edinburgh, Scotland") or a code the cleaner would strip
-  ("Ospitaletto (BS)", "Pozzuoli, NA") becomes the parent and the rest goes on; a town
-  field that is only a subdivision name ("Milano") keeps its text. `RulesResult.rules`
-  names what fired.
+  any text of a company with no country go to the search (the first with the country as
+  its fallback, below). A country after the text is dropped, gives the country a company
+  lacks, or, when it is another one, is the country searched; another one that is also a
+  subdivision elsewhere ("Atlanta, Georgia") stays in the text with no country filter. A
+  subdivision named after the text ("Palmdale, California", "Palmdale, CA", "Edinburgh,
+  Scotland") or a code the cleaner would strip ("Ospitaletto (BS)", "Pozzuoli, NA")
+  becomes the parent and the rest goes on; a town field that is only a subdivision name
+  ("Milano") keeps its text. `RulesResult.rules` names what fired.
 - `RulesResult.fallback`: what the mention links to when its search finds no place, with
   no extra request. A free text that is only a subdivision name ("Milano", "Lombardia")
   is searched as a town by its plain text, with the subdivision as fallback
   (`link_from_region_answer`: the town only when it bears the name and lies inside, so
-  "Virginia" is not Virginia Beach); an area named around a town ("San Francisco Bay
-  Area", "Greater Boston", "Detroit Metro Area": grammar, no list) keeps its search,
-  with the parent it names ("Bay Area, California" -> US-CA), else the company's
-  country, as fallback, so "Greater London" keeps London. A country written twice
+  "Virginia" is not Virginia Beach). A town field that is only the name of its country (the
+  company's, or the one named after the text), in any form `country_alpha2` reads
+  ("Italy", "Italia", "USA"), has the country as fallback, and only a `city` or a `town`
+  that bears the name wins over it (`link_from_country_answer`, `CITY_KINDS`):
+  "Luxembourg" is the city, "España" (a suburb), "Österreich" (a hamlet) and "Argentina" (a
+  village) are the countries, "Italy" is not a hamlet whose name ends in "(Italy)", and no
+  result is the country, not a no-match. The first city or town of that name counts,
+  also after a smaller place of that name or a city of another. A subdivision known beside
+  it ("Italia, Lombardia", or the source's parent) is the fallback instead. A UK nation
+  alone in a town field of a UK company ("Scotland") is read the same way, with its own
+  code (GB-SCT) as fallback. A region's name alone ("Lombardia"), another country's name
+  alone, and a country's name alone for a company with none get no such fallback in a town
+  field. An area named around a town ("San Francisco Bay Area", "Greater Boston",
+  "Detroit Metro Area": grammar, no list) keeps its search, with the parent it names
+  ("Bay Area, California" -> US-CA), else the company's country, as fallback, so "Greater
+  London" keeps London. In a free text, a country written twice
   ("Luxembourg, Luxembourg") is searched, not answered.
 - Subdivision names are pycountry's local ones ("Lombardia"), read in each form pycountry
   writes ("Barcelona [Barcelona]", "Madrid, Comunidad de" as "Comunidad de Madrid"): an
-  English name ("Milan, Lombardy") is not read until `geo.locations` stores the English
-  names. Nominatim is asked with the clean name.
+  English name ("Milan, Lombardy") is not read. Nominatim is asked with the clean name.
 - `query_url`: `featureType=settlement` for a town field, the address layer otherwise;
   `countrycodes` for every country; a parent as `state` or `county` in a structured
   search, or at the end of the free text; English, address, name details, extra tags,
@@ -4172,10 +4203,21 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   `link_from_town_search`), another town bearing the searched name under a different
   subdivision makes the link `several`, at the deepest ISO level the namesakes share
   ("Springfield" in the US: the US), unless the first leads by `DOMINANCE` (0.10) on
-  Nominatim's `importance` (San Diego, California stays). Namesakes in two countries give
-  a `several` link with no code. A region name counts only namesakes inside the region,
-  and the second search after a street only towns no ISO code of the street contradicts
-  (none: the street's deepest level).
+  Nominatim's `importance` (San Diego, California stays). Towns whose main name is the text
+  (`name`, `official_name`, in any language, and the `_place_` ones) come before a town that
+  only also goes by it (`alt_name`, `short_name`, `loc_name`, ...), which is no
+  namesake either: "Frisco" in the US is Frisco, Texas, not San Francisco. A short form,
+  one or more whole words of the town's own main name, is no nickname: "Newcastle" stays
+  Newcastle upon Tyne beside a village called Newcastle, by `importance`. Nor is a former
+  name (`old_name`, in any language, without years): "Aurangabad" stays Chhatrapati
+  Sambhajinagar. With none, or when the first town leads the first of them by
+  `NICKNAME_MARGIN` (0.30) or more ("Baroda" stays Vadodara, whose `alt_name` it is), every
+  town bearing the text counts. `link_from_country_answer` makes no such difference: a
+  capital may bear its country's name only so. Namesakes in two countries give a `several`
+  link with no code. A region name counts only namesakes inside the region;
+  the second search after a street counts only towns no ISO code of the street contradicts
+  (none: the street's deepest level). `link_from_country_answer` is never `several`: cities
+  of a country's name with no clear first give the country.
   A street or shop result gets `town_search_url` (its town, under its province); with no
   town in its address, `most_specific_code`; `link_from_town_search` links to that level
   when the second search finds no town either. `answer_fits_parent`: a result whose ISO
@@ -4285,8 +4327,11 @@ batch = await rebuild_ancestors(db, links, after=last_id, limit=500, at=today)
   first-level subdivision; `link_from_city_search`: one town of that name there), placed
   first from its own answer; with none (a council area, same-name cities, a city-state
   whose search returns its boroughs) it lies in its own deepest level. No city is made from
-  an address name. An area or a code is its seeded level, which takes the answer's English
-  name and ids.
+  an address name. An area or a code is its seeded level, which takes the answer's ids
+  and never its name: saved filters compare level names. They are ISO's from the seed,
+  then the English ones simpl_api's one-time migration
+  `20261222115000_geo_english_level_names` writes by ISO code. The answer's name is one of
+  the level's `names` links.
 - When the ids of one answer name two rows of one kind, it gives a `same` link from the
   other row to the one to keep: the row with an ISO code, else the row the answer lands on;
   none between two rows that each hold their own Wikidata id (below). Nothing else happens:
@@ -4367,6 +4412,13 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   counts for it again. The night copy's backlog (source `copy`) is asked only once it has
   its rank (the fleet seeds an unranked asked mention as new), a known answer's second
   search included. The lane's own copies are new mentions.
+- A copied mention left `several` by its first search ("Dover" in the US) takes the town
+  its old `geolocation.locations` row confirms (`services/geo/old_place.py`, which says
+  when to delete it): the old place's `display_name` must hold the town with every level
+  the answer gives it, after a street or building the old text (`raw_text`) wrote. The
+  verdict is `is`, and `trace` says `picked_by: old_row` and the `old_place`. An old text
+  that is only the town is no evidence, and a mention with no `raw_text` (a new one) reads
+  no old row. One read by primary key for each such mention.
 - The answers read (`location.answers`): the asked mentions whose search has an answer
   that counts, at most a batch, in `query_url, id` order, each looking its own answer up
   by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
@@ -4435,7 +4487,7 @@ minutes.
 - `mappings.email_automated_pattern`: text marking a mailbox nobody reads
   (noreply, mailer-daemon…), matched anywhere in the address.
 
-The checks in `simpl_core.services.email.domain_policy` (`classify_domain`,
+The checks in `simpl_core.services.email_identity.domain_policy` (`classify_domain`,
 `is_generic_domain`, `should_resolve_company_by_domain`, `is_role_address`,
 `is_automated_address`, …) and the colleague rule in `internal_identity`
 (`internal_domains_of`) read an in-memory copy of the tables. Core's own
@@ -4443,7 +4495,7 @@ services load it. Code that calls these checks directly loads it first, or they
 raise `AddressListsNotLoaded`:
 
 ```python
-from simpl_core.services.email.address_lists import (
+from simpl_core.services.email_identity.address_lists import (
     ensure_address_lists,
     ensure_address_lists_from,
 )
@@ -4458,7 +4510,7 @@ Both are free while the copy is under ten minutes old. Tests install a copy with
 
 ### A customer's own addresses
 
-`simpl_core.services.email.tenant_identity.load_tenant_identity(session,
+`simpl_core.services.email_identity.tenant_identity.load_tenant_identity(session,
 customer_id)` answers which addresses and domains are a customer's own people's:
 each user's profile email, what their email connections record (the synced
 mailbox and the send-from alias), and the active rows of
@@ -4759,11 +4811,14 @@ sale. Email sync creates leads only on a thread a connection already holds, for
 people at the lead's own company (`services/email/thread_people.py`), and for a
 lead's colleague who writes the seller a new thread
 (`services/email/colleague_connection.py`, Raff 2026-12-11). That second case is a
-person writing from the company's own domain (never a mail provider's, a team inbox
-or a machine), on a company where the seller has an open sale (`POSITIVE_CATEGORIES`)
-with a lead they wrote to (`ConversationThreadRepository.find_written_connection_at_company`),
-never at a company the team holds as a Customer nor for a person the team holds in
-Non sales. It opens the seller's connection to that person: Connected (they wrote
+person writing to the seller (an address of the seller's in To, not only in Cc) from
+the company's own domain (never a mail provider's, a team inbox or a machine; the
+address must match the company by `company_address.match_by_domain` or be on the
+written lead's own mail domain, whatever company the sender's lead is filed at), on a
+company where the seller has an open sale (`POSITIVE_CATEGORIES`) with a lead they
+wrote to (`ConversationThreadRepository.find_written_connection_at_company`), never at
+a company the team holds as a Customer, for a person the team holds in Non sales, nor
+on a thread a teammate's conversation already holds (two users can read one mailbox). It opens the seller's connection to that person: Connected (they wrote
 first, as the backfill's `connection_category`), origin `conversation`, the written
 lead's ICP, status-history reason `colleague_wrote_new_thread:<ulc id>`. The
 connection's `lead_claimed` is closed in the same transaction, so the person's own
@@ -5309,10 +5364,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   by the check its admission refuses an `extension_offline` search with
   (`extension_proxy.research_seat_online` under the active runtime config's
   `presence_stale_seconds`);
-  then one with `SEARCHES_PER_FIRST_PLAN` searches left, so a search is not cut short;
-  then the one whose `company_people_api` / `company_people` / `company_people_search`
-  pacing slot frees up soonest; then the one running the fewest searches; seats still equal
-  in an order the unit sets, so turns at once spread over the seats) through
+  then one within its limit of the day; then one with `SEARCHES_PER_FIRST_PLAN` searches
+  left, so a search is not cut short; then one whose `company_people_api` /
+  `company_people` / `company_people_search` pacing slot frees up within 30 seconds; then
+  **the one that made the fewest searches today**, those it is running counted, so the day's
+  searches are balanced over the seats; then the one free soonest, then an order the unit
+  sets) through
   `people_searches.search_now`, and returns the people with new refs
   (`TurnRefs.add_person`), their title and the plays legal for them now; the answer plans on
   them in the same attempt. No queue and no job: before planning, a turn with a searcher runs
@@ -5391,7 +5448,7 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   a person connected (`UnitFacts.linkedin_connections`, `ProfileReads.connected`), so
   the owner's own identities may invite them.
 - **Who writes a branch**: every active identity of the customer whose Autopilot is on
-  (`sales_domain.outreach_prefs.autopilot_on`: `active_automation` true, the switch that
+  (`utils.outreach_prefs.autopilot_on`: `active_automation` true, the switch that
   admits new leads; `CompanyReads.senders`, the turn value `identity.sends_on_its_own`, a
   name published strategy ledgers read as "writes for the team"), whether its drafts go
   out on their own or wait for the seller: the walk holds or lets go each outgoing action
@@ -5728,7 +5785,7 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `propensity` 1 (the version's); `explore` and `holdout` stay in the check, unwritten.
   - *Rates* (`rates`, pure): counts per play per customer and ICP, and pooled per play
     across the other customers (counts only, no id), the platform's own account (SimpL's own
-    customer, by its id: `services/internal_customer`) a stratum apart that pools with no other
+    customer, by its id: `utils/internal_customer`) a stratum apart that pools with no other
     customer, in estimates, lessons and the report (`own_account_plays`); the Wilson
     interval; a rate below
     `LEARNING_CAPS.min_attempts_for_point` is its interval only. A customer's estimate is
@@ -5827,7 +5884,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   is there, its absence logged once) and the write goes on as before. For a live
   customer whose trigger route sends the command's `route_key` to the intake the record
   is `pending`, and `jobs.run_intake` hands it to the intake
-  (`intake.admit_pending_commands`): a stage move made in the app wakes the planner.
+  (`services.strategy.command_intake.admit_pending_commands`): a stage move made in the app
+  wakes the planner.
   The trigger queue's writes are commands too (`queue.queue_trigger`,
   `queue_trigger_on` for asyncpg callers, `queue_trigger_once`, `merge_queued_trigger_data`,
   `settle_queued_lead_claimed`; migration `20261130120600_strategy_planner_and_agent_framework.sql`): the
@@ -5978,8 +6036,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   to the planner and answers none itself; shadow keeps `replied`. Who wrote last is the
   thread as the walk reads it (`ConnectionThread.person_wrote_last`, the rule behind
   `UnitFacts.spoke_last`), so a message the seller wrote by hand counts as an answer.
-  `UNANSWERED_MESSAGES_DONE` (3) is that switch point and the
-  one home of the number: the writer's `conversation.channel_switch_at` carries it, and a
+  `UNANSWERED_MESSAGES_DONE` (3, defined in `services.outreach.thread_counts`; `standard_work`
+  still exports it) is that switch point and the one home of the number: the writer's
+  `conversation.channel_switch_at` carries it, and a
   host's conditions on "another channel is worth more" compare against it. The planner reads it per person
   (`person.standard_state`); a directive opening on a connection standard works takes it over
   at once. `services.strategy.languages`
@@ -6230,13 +6289,16 @@ out fails as `outcome_unknown`, never retried.
 (`repositories.extension_proxy.seat_daily_limits`): a `DailyLimit` is one kind of LinkedIn
 request a seat makes a limited number of a UTC day, and
 `ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
-call) refuses one past it, nothing written, so a new caller needs no check of its own. The
+call) refuses one past it, nothing written, so a new caller needs no check of its own. **The
+limits hold bulk work.** A request a person is behind sets `OperationContext.one_off` (a
+reply, an accepted invitation, a named colleague): it is written past the limit and counts
+in it. Leave it off for anything planned, queued or run for many. The refused
 caller gets `LinkedInOperationError` (not retryable) with the limit's `code`:
 
 | Limit | Operations | A day | `code` |
 |---|---|---|---|
 | `PROFILE_VIEWS` | `profile_positions` | `view_daily_limit` | `seat_views_spent` (`SEAT_VIEWS_SPENT`) |
-| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (100) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
+| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (300) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
 | `REACTIONS`, `COMMENTS`, `REPOSTS` | `post_reaction`, `post_comment`, `post_repost` | `reaction_`, `comment_`, `repost_daily_limit` | `seat_reactions_spent`, `seat_comments_spent`, `seat_reposts_spent` |
 
 `spent_today(session, user_id, limit, now=)` returns `SeatSpend(limit, spent)` (`.left`):
@@ -6244,8 +6306,8 @@ every source's requests of the kind today, whatever came of them. To spend one o
 `admit_request`, hold `lock_daily_limit(session, user_id, limit)` (a transaction advisory
 lock) from the count to the commit. A new LinkedIn operation that needs a limit joins
 `DAILY_LIMIT_OF` through its `DailyLimit`. Research's people searches are written in SQL,
-which holds the same 100 (`extension_proxy.research_search_seat_refusal`, migration
-`20261222150100`) before the policy's own smaller number.
+which holds the same 300 (`extension_proxy.research_search_seat_refusal`, migration
+`20261222170000`) before the policy's own smaller number.
 **A search refused for the day says nothing about the company**
 (`search_batches.connection_lost` is true for it): `ProfileReads.search_seat` leaves out the
 seats with none left (`people_searches_made`), so another seat of the customer searches.
@@ -6254,9 +6316,13 @@ First plans wait, unclaimed and not overdue, as with a spent first-plan budget
 `SEARCHES_PER_FIRST_PLAN` (5) searches left for each first plan already claimed and one more,
 and, once a seat ran out, until one with searches left is online (at most to the end of the
 next UTC day). `FirstPlanBudget.out_of_searches` says it of a customer: its due first plans
-are then not overdue, whatever `claim_room` says. Re-plans, replies and acceptances never wait. A referral's colleague search
-(`LinkedInProfileSearcher`) refused for the day is due again every 15 minutes, not counted as
-a failure.
+are then not overdue, whatever `claim_room` says. A turn woken by a reply, an acceptance or a
+referral (`PlanningDossier.one_off`, `URGENT_REASONS`) searches past the limit
+(`search_seat(one_off=True)`), as a referral's colleague search does
+(`LinkedInProfileSearcher`). Any other re-plan never waits and never passes it: with no seat
+left its search tool answers `no_seat` and says to plan on the people listed, or, when none
+can be approached, to rest the company for a day (a next review is never sooner than the
+scope's review window, `PlanWriter`).
 
 **One count of a seat's profile views** (`repositories.extension_proxy.seat_daily_limits`, extension plan
 X8, Q17 (a); the review of simpl_core#549, I1): every profile a seller's extension opens is a
@@ -6548,6 +6614,36 @@ the next run. A company's deal is mirrored into
 screens still read; a deal created before the scope had a flow is adopted from
 there, and one without a Simpl key belongs to the customer and is never written.
 
+## Monitoring cards (`simpl_core.services.monitoring`)
+
+Every check on our own work (is something we do less, slower or worse than it normally is?) is
+a card: one file in `services/monitoring/cards/`. The shell runs them all and hands you
+messages to post. simpl_api runs it every working morning, and every few minutes for the cards
+that watch the hour.
+
+```python
+from simpl_core.services.monitoring import CARDS, Message, tell_the_hour, tell_the_morning
+
+async def post(message: Message) -> None:
+    await send_discord_embed(url, title=message.title, description=message.body)
+
+await tell_the_morning(db, CARDS, now=now, post=post, last_try=False)
+await tell_the_hour(db, CARDS, now=now, post=post)
+```
+
+- Both return how many messages went out. Each thing is told once, whichever instance or pass
+  tells it. When `post` raises, the message is forgotten and the next pass tells it again, so
+  `post` must raise when nothing was posted.
+- `tell_the_morning` does nothing on weekends and public holidays, nor after a pass in which
+  every card ran. Run it a few times a morning; the pass with `last_try=True` says which cards
+  could not run. Once a week it also says how many ran and what is still open.
+- To add a check, write a card, not another job: see `services/monitoring/card.py` and
+  `.agent/INTERNAL.md`, *Monitoring cards*. `python -m simpl_core monitoring replay` prints
+  what the cards would have told over the last twelve weeks, and only reads.
+- `simpl_core.services.extension_uptime` holds when each person's extension was on:
+  `read_uptime` and `read_problems` for a page, `read_usable` for the time LinkedIn could be
+  used. It moved here from simpl_api.
+
 ## Transient database failures
 
 Supabase's Supavisor pooler occasionally drops a connection handshake under
@@ -6771,7 +6867,7 @@ a version's columns under their names.
 - `ShardedDataset.append_new(rows, run_id=, skip_shards=)` (0.8.723) appends to each
   shard the rows touch but the skipped ones; `RowStoreCatalog.committed_runs(datasets,
   version, run_prefix=)` gives, by run id, the shards holding a committed commit of it.
-- Served by seek with owner `page_id` (`search.served`), from its `active` config row,
+- Served by seek with owner `page_id` (`query_service.served`), from its `active` config row,
   which simpl_scraping seeds with its writer grant; simpl_flow's maintenance keeps it.
 - `sales_datasets.scraping_pages.SCRAPING_PAGES` (kind `scraping_pages`, in
   `TABLE_COPIES`) copies `scraping.pages` for seek by a fingerprint walk, 5M pages a run;
@@ -7702,9 +7798,10 @@ asked = await requests.submitted(keys)  # internal submits by idempotency key; t
   that could not be used is kept, when the read went on to its next reader.
 - **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
   is `simpl_core.testing.FakeClock`, still importable from here):
-  - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `submitted`, `latest`, `history`, and the watch calls above); type your dependency with it.
-    `OsintRequests` implements it.
+  - `OsintRequestsApi` (`simpl_core.services.osint.requests_api`, which production code
+    imports; the test doubles' module is for tests): the API as a `Protocol` (`submit_*`,
+    `read`, `follow`, `heads`, `submitted`, `latest`, `history`, and the watch calls
+    above); type your dependency with it. `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
     same spec models and `RefusalReason` values (a private address and a reused key are
@@ -8616,7 +8713,7 @@ table, a version or SQL.
   the companies' sites looked up once) answer each query as `best_per_company` answers it
   alone, by meaning, keyed by the query's id. Keyword and hybrid searches stay one
   request each.
-- **Articles by meaning** (`simpl_core.search.articles`): `RowStoreArticleSearch(queries,
+- **Articles by meaning** (`simpl_core.sales_datasets.article_search`): `RowStoreArticleSearch(queries,
   embed_query=)` on `SALES_ARTICLES` (`sales_articles`, owner `company_id`, queried at
   `QUERY_DIMS` 1,024 with `QUERY_TASK`, the articles' Qwen instruction).
   `best_per_company(vector=, min_score=, filters=ArticleSearchFilters(company_ids=,
@@ -8644,7 +8741,7 @@ table, a version or SQL.
   step retries. The service is its own repository, simpl-techs/simpl_seek: the engine,
   the local mirror and the app live there. simpl_core gives what it and the readers
   share: the contract, the wire, the client, and what the rows ask to serve
-  (`search.served.asked_datasets`, below).
+  (`query_service.served.asked_datasets`, below).
 - **What seek serves is data** (`docs/row-store-one-declaration-design.md`, 4.3). A
   dataset is served when its `active` row of `row_store.dataset_configs` has
   `params.serving`, an object of search settings (`ServingSettings`: `probes`,
@@ -8657,7 +8754,7 @@ table, a version or SQL.
   `params.serving`) changes nothing for a name served now. `asked_datasets(listed)`
   reads it per name (`AskedDataset`: `active`, `standby`, `stopped`, `in_place`,
   `unserved`). Until every served row has `params.serving` and every version a
-  declaration, a stored `active` row of a kind `search.served.SERVED` declares is
+  declaration, a stored `active` row of a kind `query_service.served.SERVED` declares is
   served from that code. A served kind whose declaration has no owner column takes
   `SERVED`'s. Migration
   `20261211130000_row_store_serving_params.sql` sets `params.serving: {}` on the
@@ -8666,7 +8763,7 @@ table, a version or SQL.
   The kinds' readers are `search.index.row_search.RowStoreSearcher` and the kinds'
   `RowStore*Search` classes (posts, landing pages, website facts), each query scored at
   its kind's `QUERY_DIMS`.
-- **The evaluation** (`seek.evaluation`): every reader is gated on every run,
+- **The evaluation** (`query_service.evaluation`): every reader is gated on every run,
   per dataset and operation, against exact answers: recall by meaning through the index
   mean / worst 0.90 / 0.50, by meaning on stored vectors (`best_per_owner`, or at most
   `EXACT_MAX_ROWS` rows named) and by keywords and fused 0.98 / 0.80, precision 0.98 /
@@ -8853,7 +8950,7 @@ groups = await searcher.run_hybrid_groups(dense, text, {"language": ["it"]}, lim
   `with_precision("full")` gives a searcher whose searches through the index read all
   of it (costly, see `precision` above); the default is `standard`.
   `with_rescore(n)` gives one that re-scores `n` times the rows it asks for instead of
-  the dataset's five (`search.served.DEFAULT_RESCORE`); not with `full`, which sets its
+  the dataset's five (`query_service.served.DEFAULT_RESCORE`); not with `full`, which sets its
   own.
   Conditions are said on a hit's fields (`ServedDataset.condition` sends a time as ISO
   8601 text, and a value a hit shows for a null asks for the null too). Its concurrent
@@ -9128,7 +9225,7 @@ shown = await website_facts_evidence(db, parse_condition(condition), list(found.
   the site row's `families` (`DERIVED_SITE_FIELDS`) and drops the technology rows'
   `max_severity` and `vulnerability_count` (`VULNERABILITY_FIELDS`, versions 1 and 2
   only; `technology_fields(version)`). Build each version only with its own shape: pass
-  the config's version to the spec (simpl_seek's `search.served` and simpl_flow's
+  the config's version to the spec (simpl_seek's `query_service.served` and simpl_flow's
   `DatasetRef` already do), and `website_facts_indexer(db, dataset=)` reads and builds for
   `dataset.spec.version` (`WebsiteFactsSources(db, version=)`, `build_site_facts(host,
   sources, version=)`; both default to version 1's shape). A version-3 build reads the
@@ -9680,7 +9777,7 @@ await indexer.run_batch(batch_size=500, run_id=run_id)
   (`source_tables.GroupRowsTable`, `CopiedTable.group_column` / `groups_after` /
   `groups_present`) reads whole hosts in the table's collation order and drops the rows
   of a host deleted whole once a pass wraps (`CopyRun.walk["groups_gone"]`). The query service serves
-  every copy (`search.served.SERVED`) by its version's spec.
+  every copy (`query_service.served.SERVED`) by its version's spec.
   Those three can be seeded from their earlier version (0.8.633): `earlier_keys(datasets,
   table)` gives the source keys v1 holds (`CopiedTable.seed_column`), and
   `TableCopier.seed(keys, deadline=)` copies those rows first (`CopyRun.seed` counts), so
@@ -9726,7 +9823,7 @@ Does NOT: write specs (simpl_flow's matcher run does, through its spec store) or
 evaluate predicates (simpl_flow `opportunities_v2/evaluate.py`). An article signal with
 no `embedded_text` is refused (matcher v2 embeds the text, never a stored vector).
 
-### Search over Graphia's sources (`search.graphia_sources`)
+### Search over Graphia's sources (`graphia.search_sources`)
 
 `open_source_search(nebius_api_key=..., queries=queries, served_copies=ActiveCopies(db))`
 gives a `SourceSearch` over
@@ -9824,7 +9921,7 @@ like any other, and the page keeps the members' documents at read time.
 
 ```python
 from simpl_core.graphia.event_graph import EventGraphs
-from simpl_core.search.graphia_sources import ActiveCopies
+from simpl_core.graphia.search_sources import ActiveCopies
 
 graphs = EventGraphs(db, queries=row_store_queries,
                      served_copies=ActiveCopies(db))  # every log read through the query service
@@ -9873,7 +9970,8 @@ passage = await graphs.document("p:<id>")                  # DocumentPassage | N
 dedicated Discord webhook URLs through tracker (>= 0.5.0 reads URLs, not webhook
 blocks) and returns whether delivery succeeded, which an outbox needs before marking
 an incident delivered. Context passes `redact_context` first, and the event's
-`dedup_key` is tracker's fingerprint. `register_config_fallback_notifier` routes
+`dedup_key` is tracker's fingerprint.
+`simpl_core.agent_framework.config_ledger.register_config_fallback_notifier` routes
 agent-framework config fallback to operators, and `unavailable_prefect_blocks` checks
 tracker JSON config blocks at startup without sending anything. Importing the module loads neither tracker, Prefect nor the agent framework.
 
@@ -9889,7 +9987,8 @@ when that is unset or Discord does not take the message, falls back to the proce
 raises. A delivered exception is marked announced, so tracker's default policy does not
 post it again to #warning. Pass a `dedup_key` per problem (a document, a job): repeats
 edit one message, within one process. A problem many runs raise (each Cloud Run job a
-process that starts empty) also passes `shared_dedup=<database URL or DatabaseManager>`.
+process that starts empty) also passes `shared_dedup=partial(shared_alert_dedup_store, db)`,
+a function that builds the shared store.
 Its repeats are then counted in `agent_framework.alert_fingerprints` by every process
 (`PostgresDedupStore`, via `simpl_core.agent_framework.alerting.shared_alert_dedup_store`),
 so the problem is one message, edited as it recurs. When the store cannot be had, the
@@ -10013,7 +10112,7 @@ customer (migrations/20261010b_team_handoff.sql):
   `taker_user_id`, `needs_colleague`), the rules and the revision;
   `colleagues_for(user_id)` lists who someone may hand off to; `colleague_by_email(...)`.
 
-`simpl_core.services.onboarding_choices` is what an onboarding parks before the person's
+`simpl_core.services.onboarding.choices` is what an onboarding parks before the person's
 `sales.user` row exists: `with_handoff(metadata, to_user_id=…|to_email=…)` (the colleague;
 by address for an invitee of the same setup) and `with_connection(metadata, slug=…,
 external_account_id=…)` (a mailbox or calendar connected while onboarding). The finalize
@@ -10497,8 +10596,11 @@ the two upload posts) need extension 4.0.320; apply it once the sends flow runs 
   browser older than they need), stays PENDING, due again in 15 minutes, and the task
   behind it is looked at. So switching a send operation off holds its tasks and fails none.
   An old browser raises the alert `linkedin_sends_wait_for_the_seats_browser`, one per seat.
-- **A message is posted once** (read, write, read). The profile card says whether the
-  lead is a connection; the whole thread is read, as the extension reads it, and what SimpL
+- **A message is posted once** (read, write, read). A lead SimpL holds as a connection of the
+  seat, with a member id and no sign of a removal (`linkedin_removal.connection_removed`, the strategy's
+  rule), is messaged without opening their profile (`SendTask.connected`); for anyone else the profile card says whether they are a
+  connection. After LinkedIn refuses a post to a known connection (429 aside) the card is read
+  once, so a removed connection fails as `NOT_CONNECTED_ERROR`; nothing is posted again. The whole thread is read, as the extension reads it, and what SimpL
   lacks is saved, so the guard sees a reply an earlier sync missed (the events read goes back
   25 pages; GraphQL answers its newest page only, taken as it is even when SimpL holds nothing
   of the thread);
@@ -10616,7 +10718,8 @@ simpl-google-extension) checks and records for each browser.
   `sales.user_seat_active` reads. Presence goes through `validate_identity`, so a heartbeat
   on an open socket raises it too.
 - **Which LinkedIn account each browser is on.** `ExtensionPrincipalRepository` writes
-  `sales."user".extension_principal` with the rules of `sales_domain.extension_principal`,
+  `sales."user".extension_principal` with the rules of
+  `repositories.extension_proxy.principal_rules`,
   the same object simpl_sales' task poll writes (simpl_api's
   `extension_proxy.presence_problem_stamp` reads ten of its keys): `record_accepted_browser`
   (the seller's own LinkedIn, or a linked account's, which stamps the seller as a browser
@@ -10847,7 +10950,7 @@ A regenerate is an ordinary `seller_regenerate` row in `sales_outreach.batch_tri
 - **Status.** `get_regenerate_job_status(session, trigger_id=, owner_user_id=, request_id=None)` returns `RegenerateJobStatus` or `None` (not this owner's): `queued`, `running` (both with `late`), `rewritten` (`version_index`), `replaced` (`new_journey_log_id`), `review_request`, `no_result` (`reason`, `draft_changed` when the draft changed meanwhile; `attachments_full` or `deck_not_made` for a deck request), `deck_attached` (a deck request's deck is on the draft), `failed` (`reason`), `cancelled`.
 - **Cancel.** `cancel_regenerate(db, journey_log_id=, owner_user_id=, cancelled_by=)` only once the regenerate failed, is late, or its job already ended; earlier it raises `RegenerateNotCancellableError` (409). It drops the marker and closes a trigger still queued.
 - **Worker.** The worker ends each request with one settle call naming it: `settle_rewrite` (`RegeneratedMessage` -> new active version), `settle_review_request`, `settle_superseded` (long tier: withdraws the draft before the root walk; the job reports the row the walk marks `REGENERATE_RESULT_KEY`), `settle_no_result`, `settle_failed` (the draft unlocks, the marker stays `failed` for the card), `settle_deck` (a deck request: the stored deck is appended to the draft's files as `payload.attachment` `made_by: deck_make` and linked to the draft, the text untouched; `no_result` `attachments_full` past 5 files or 15 MiB, and `ValueError("deck_not_attachable: ...")` for a file missing or already on a draft). A draft that changed meanwhile gets nothing (`draft_changed`), and an outcome already recorded on the trigger is never overwritten; `RegenerateTrigger.from_trigger_data(...).settled` tells a retried batch to skip it.
-- **Sales Domain.** `writer_regenerate_journey_logs_for_user(...)` queues a forced rewrite per draft and returns `queued` / `skipped` / `failed` per row; it no longer needs an outreach processor (the parameter is ignored).
+- **Sales Domain.** `writer_regenerate_journey_logs_for_user(...)` (`simpl_core.sales_domain.writer_regenerate`) queues a forced rewrite per draft and returns `queued` / `skipped` / `failed` per row; it no longer needs an outreach processor (the parameter is ignored).
 
 Review-card option ids are `simpl_core.models.review_option.ReviewOptionId`; core's `FunnelCategory` carries the same ids as simpl-outreach's `StatusMappingId`.
 
@@ -10878,7 +10981,7 @@ The id in a tag is never trusted: the frontend resolves every tag against the ca
 ## Metrics contract (one definition per number, 2026-10-02)
 
 - **Catalog.** `simpl_core.services.reports.definitions` holds every number of the metrics contract (`METRICS`: key, label, unit, hover `description`, `split`) and its rules: `is_simpl_connection(origin, born_category)` (SimpL scope; `NOT_SIMPL_ORIGINS`, Dummy Imported born in Monitoring, born in Closed / Customer / Not In Target / Opted out), `fact_in_scope` / `fact_is_win` (a funnel fact as a SimpL meeting / win, `include_external` lifts `SCOPE_REASONS`, a client the customer already had is never won), `CohortSplit`, `rate` (None without a denominator), `parse_view` (`all` / `cohort`), `COMPARISONS` (Report Wrapped's Average / Top hover), `REPORT_TIMEZONE` (Europe/Rome). Every API payload serves its hover from `describe(keys)`, never text written in pages.
-- **SimpL's own customer.** `simpl_core.services.internal_customer`: `SIMPL_CUSTOMER_ID`, `INTERNAL_CUSTOMER_IDS` (SQL takes them as `= ANY($n::uuid[])`), `is_internal_customer(customer_id)`, `internal_among(customer_ids)`. Always by id, never by name: a customer's users can rename their customer. `PeriodMetrics.is_internal` and `totals` (without SimpL), Report Wrapped's benchmark, the sales targets' KPI page, the strategy's own-account stratum and the conversation processor's platform-team rule read it. The same id as simpl_api's `services/internal_customer` and simpl_ops' `internal_customer_id`.
+- **SimpL's own customer.** `simpl_core.utils` (`utils/internal_customer.py`; the old path `simpl_core.services.internal_customer` still works): `SIMPL_CUSTOMER_ID`, `INTERNAL_CUSTOMER_IDS` (SQL takes them as `= ANY($n::uuid[])`), `is_internal_customer(customer_id)`, `internal_among(customer_ids)`. Always by id, never by name: a customer's users can rename their customer. `PeriodMetrics.is_internal` and `totals` (without SimpL), Report Wrapped's benchmark, the sales targets' KPI page, the strategy's own-account stratum and the conversation processor's platform-team rule read it. The same id as simpl_api's `services/internal_customer` and simpl_ops' `internal_customer_id`.
 - **Per customer, per window.** `simpl_core.services.reports.period_metrics` reads `sales_view.customers_metrics_overview_v2` (simpl_api migration 20261002f): `fetch_period_metrics(conn, from_day=, to_day=, customer_id=None, user_ids=None, tz_name=None, include_external=False)` -> `PeriodMetrics` per customer (companies and people taken apart, distinct companies proposed, first-contacted / first-replied people (`leads_replied_after_invite` apart; the activity `leads_written` / `leads_replying`), engaged companies, meetings, calls and wins as `CohortSplit`, the rates on a cohort with their numerators (the response rate's: every first contact of the window, replied within 30 days, `response_maturing` until then; `today=` sets the day), active users, the stock, `previous`, `daily`); `fetch_customer_period_metrics` for one; `combine` / `totals(metrics, is_internal=)` to add customers up (rates from the sums) with and without SimpL; `metrics_payload(m, view)` and `definitions_payload()` for the API shape. The admin table, customer page, app strip, Report Wrapped and ICP cards all read it.
 - **Outreach is people.** `compute_outreach_for_user_ids(..., include_external=False)` and `compute_outreach_sankey(..., include_external=False)` count people only (a company placeholder is never an outreach lead) and SimpL's unless asked (`funnel.fetch_connection_scope`); results carry `split` (contacted / messaged / emailed / replied as cohort + earlier) and `responseRate` is the cohort's. `sankey.compute_company_sankey(conn, user_ids, from_ts, to_ts, include_external=)` is the company Sankey (proposed -> taken -> contacted -> engaged -> meeting -> call -> won), companies only.
 - **Report Wrapped** months are Europe/Rome calendar months; `won` / `closed` are the month's wins (facts), `companiesClaimed` / `leadsClaimed` apart (`claimed` = people), the payload carries `contract` + `definitions`, and the Average / Top compare only billed customers that are not SimpL (`fetch_benchmark_customer_ids`).
@@ -11025,7 +11128,7 @@ webhooks; transport lives in simpl_ingestion) into leads owned by the right sell
   or the company's domain on `example.com` / `.net` / `.org` or under `.test` / `.invalid`
   (the setup prompt's `ada@example.com` became a real lead in August). The customer's own
   people are `own_team`, by the rule email
-  ingestion applies (`simpl_core.services.email.internal_identity`): a user's address or the
+  ingestion applies (`simpl_core.services.email_identity.internal_identity`): a user's address or the
   customer's own mail domain (`+tag` ignored), an active seat's Supabase login, or a user's
   LinkedIn profile. An address in `gdpr.email_opt_out` is `opted_out`. Nothing else
   suppresses: a pending draft or a lost stage reaches the agent, which decides.
@@ -11404,6 +11507,39 @@ seconds=5.0)` polls an async `check()` until it returns a truthy value and retur
 for work done in the background; `seconds` only bounds the wait (`TimeoutError`). In
 simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
 `FakeClock`.
+
+**simpl_core's test database and fakes (`simpl_core.testing`), for a repo's tests.** Import
+the names from `simpl_core.testing`, never from simpl_core's `tests/` folder:
+
+- `pytest_plugins = ["simpl_core.testing.pytest_plugin"]` in the top `conftest.py` gives the
+  database fixtures: `db_manager` (emptied before each test), `async_session`,
+  `apply_sql_file` and `own_database` (a copy of the database for one test), `world` (a team,
+  a lead, their hand-offs), and the `shared_database_guard` setting. To add tables of your
+  own, define a session fixture `setup_database(setup_database, db_connection_string)` that
+  applies them with `run_sql_file(db_connection_string, path)`.
+- `TestPostgresContainer` is a throwaway Postgres of a test's own.
+- Rows: `ALICE`, `BOB`, `CARLA`, `LEAD`, `ready_booking`, `insert_row`, `read_row`
+  (coordination); `identity_loan_world`, or its names (`IDENTITY`, `BORROWER`, `company`,
+  `lead`, `connect`), for a sales identity lent to a customer.
+- Fakes: `AttioWorld`, `FakeKms`, and the `greenmail` and `mail_server` fixtures (import them
+  into the test module).
+- The SQL is not in the installed package: `TEST_SCHEMA_SQL` and `MIGRATIONS_DIR` are paths in
+  simpl_core's repository. Put the `src` of a simpl_core checkout first on `sys.path` before
+  the first `simpl_core` import, as simpl_api's `tests/conftest.py` does; on CI
+  `core-checkout: true` puts one beside the repository, at the locked commit.
+- The test libraries it imports (`pytest`, `pytest-asyncio`, `testcontainers`) are simpl_core's
+  optional extra `testing`. It includes the `agent-framework` dependencies because the plugin
+  restores framework registries after every test. Install `testing` in the test group only. Production code never imports `simpl_core.testing`.
+
+**Tied rows in tests (`simpl_core.testing`), for every repo.** Postgres returns rows with
+equal sort values in any order, so a test that expects one is flaky. Inside
+`with tied_rows_reversed(tables):` the `select()` statements a session runs return them
+against their sort (newest stored first when it ascends, oldest first when it descends), so
+such a test fails every time; its docstring lists what it does not cover. `tables` is the
+result of `TABLES_SQL`, read once per run on the test database. simpl_core's test plugin
+does this in `db_manager` when the repo's pytest settings say `tied_rows_reversed = true`
+(off by default), except for a test that asks for the `statements_as_written` fixture (a
+query-plan test).
 
 ## Agent memory
 
