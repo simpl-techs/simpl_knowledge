@@ -5896,20 +5896,24 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
       ended scope move to it), pins it to those `outreach_root` and `voice_profile_root`
       versions (`customer_config_pin`; an unknown version refuses through the foreign key)
       and sets `emits_directives` (and `live_since`, kept when already live). On the call
-      that makes the scope live it cancels the old walk's queue on the connections whose
-      work is the customer's (a lent seat's loaned connections included): `PENDING` and
-      `PENDING_APPROVAL` rows with no directive, plan branch or `plan_step` that invite,
-      message, schedule a follow-up or change target, except replies (`message_type`
-      `response`) and calls. Each records `payload.cancellation` (`reason`
-      `strategy_switch_legacy_queue`, `cancelled_by`, `previous_status`). It returns the
-      rows cancelled. Called again, it moves the pins and cancels nothing.
+      that makes the scope live it cancels what the old walk had queued to go out, on the
+      connections whose work is the customer's (a lent seat's loaned connections included):
+      `PENDING` rows with no directive, plan branch or `plan_step` that invite, message,
+      schedule a follow-up or change target, except replies (`message_type` `response`),
+      calls and rows a person approved (`payload.authority.approved_at`), which still go
+      out. Each records `payload.cancellation` (`reason` `strategy_switch_legacy_queue`,
+      `cancelled_by`, `previous_status`). It returns the rows cancelled. A `PENDING_APPROVAL`
+      row stays for the seller to answer (migration `20261222120000`; earlier switches
+      cancelled both): until it is answered and sent, a kept message or invitation is the
+      person's `person.draft_pending`, and the planner's steps to them are refused. Called again, it
+      moves the pins and cancels nothing.
     - `sales.cancel_old_walk_stragglers(customer, by)`, for a live customer, once the other
       worker pool's walks started before the switch have ended: cancels the unplanned
       invitations, target changes and messages other than a follow-up (`follow_up`,
-      `follow_on`), a reply or a call queued since `live_since`, which a live customer's walk
-      never queues on its own (reason `strategy_switch_old_walk_straggler`). A follow-up the
-      old walk queued in that window stays. Returns the rows cancelled; refuses a customer
-      that is not live.
+      `follow_on`), a reply or a call queued (`PENDING`) since `live_since`, which a live
+      customer's walk never queues on its own (reason `strategy_switch_old_walk_straggler`).
+      A follow-up the old walk queued in that window stays, and so does a row waiting for the
+      seller or approved by a person. Returns the rows cancelled; refuses a customer that is not live.
     - `sales.restore_old_walk_queue(customer)`, after `switch_customer_back`: puts the rows
       the two cancelled back in their status before. A row the `journey_log` triggers refuse
       (an old shape) stays cancelled with a warning naming it. Returns the rows put back;
