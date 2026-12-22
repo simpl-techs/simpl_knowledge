@@ -6584,6 +6584,36 @@ the next run. A company's deal is mirrored into
 screens still read; a deal created before the scope had a flow is adopted from
 there, and one without a Simpl key belongs to the customer and is never written.
 
+## Monitoring cards (`simpl_core.services.monitoring`)
+
+Every check on our own work (is something we do less, slower or worse than it normally is?) is
+a card: one file in `services/monitoring/cards/`. The shell runs them all and hands you
+messages to post. simpl_api runs it every working morning, and every few minutes for the cards
+that watch the hour.
+
+```python
+from simpl_core.services.monitoring import CARDS, Message, tell_the_hour, tell_the_morning
+
+async def post(message: Message) -> None:
+    await send_discord_embed(url, title=message.title, description=message.body)
+
+await tell_the_morning(db, CARDS, now=now, post=post, last_try=False)
+await tell_the_hour(db, CARDS, now=now, post=post)
+```
+
+- Both return how many messages went out. Each thing is told once, whichever instance or pass
+  tells it. When `post` raises, the message is forgotten and the next pass tells it again, so
+  `post` must raise when nothing was posted.
+- `tell_the_morning` does nothing on weekends and public holidays, nor after a pass in which
+  every card ran. Run it a few times a morning; the pass with `last_try=True` says which cards
+  could not run. Once a week it also says how many ran and what is still open.
+- To add a check, write a card, not another job: see `services/monitoring/card.py` and
+  `.agent/INTERNAL.md`, *Monitoring cards*. `python -m simpl_core monitoring replay` prints
+  what the cards would have told over the last twelve weeks, and only reads.
+- `simpl_core.services.extension_uptime` holds when each person's extension was on:
+  `read_uptime` and `read_problems` for a page, `read_usable` for the time LinkedIn could be
+  used. It moved here from simpl_api.
+
 ## Transient database failures
 
 Supabase's Supavisor pooler occasionally drops a connection handshake under
