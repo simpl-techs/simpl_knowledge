@@ -5180,7 +5180,17 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   - *What waits on the seats* (`services.strategy.seat_queues`): each run logs, per seat, the
     invitations and the first and follow-up emails waiting, and whether each channel is open,
     full (3 days of its daily limit waiting) or off (`strategy.seat_queues`, and
-    `strategy.seat_queues_read` with the counts and the time taken). Nothing is held back on it.
+    `strategy.seat_queues_read` with the counts and the time taken).
+  - *Full seats take no new company* (`services.strategy.seat_stops`, ENG-1565), only where
+    `pool_scope.holds_full_seats` is on (off by default, migration `20261223090000`, applied
+    before any service runs this core). A channel is full at `FullAfter` days of waiting: the
+    seller's threshold, else the ICP's, else the customer's, else 3. A seat whose messages to
+    approve alone fill a channel at that same threshold closes both channels. A closed
+    channel starts nobody new; people the seat already talks to go on.
+    A unit whose sellers are all closed is not admitted, claimed or researched, unless
+    someone there is connected and that seat's approvals are in order. A reply, an acceptance
+    and a referral always pass (`models.strategy.review.URGENT_REASONS`); for three days after a
+    referral that company is planned as without the rule (`repositories.strategy.review.referred`).
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
     advisory lock and counts the first plans written today and those a claim holds, adds the
@@ -6067,7 +6077,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **Scope settings and scoring for the dashboard**: `services.strategy.scope_settings.ScopeSettingsService`
   starts a customer's scope (shadow by default, one active per customer; up to 5 people and
   5 branches per company by default, `company_people_cap` and `max_branches_per_company`),
-  updates only the fields given (`ScopeSettings`), and ends it; refusals carry `code`
+  updates only the fields given (`ScopeSettings`; `INHERIT` clears a `full_after_days`, a
+  new scope keeps the last one's full-seat rule), and ends it; refusals carry `code`
   `already_active`, `no_active_scope` or `invalid_setting`.
   `services.strategy.scoring.pooled_prediction_skill`
   scores each measure across customers and patterns. There is no skill gate before emission
