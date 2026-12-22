@@ -607,15 +607,7 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
 
     fs.rmSync(path.join(pluginDir, 'skills/git-workflow'), { recursive: true, force: true });
     write(path.join(pluginDir, 'rules/AGENTS.md'), 'stale');
-    // Match exact schema written by repo-context-check.js (items[].status, no top-level hasDrift).
-    write(
-      path.join(f.temp, '.claude/.simpl-repo-report.json'),
-      JSON.stringify({
-        generated_at: new Date().toISOString(),
-        repo_name: 'demo',
-        items: [{ path: '.github/pull_request_template.md', status: 'outdated' }],
-      }),
-    );
+    write(path.join(f.temp, '.claude/.simpl-repo-report.json'), JSON.stringify({ hasDrift: true }));
 
     const result = run(f, process.execPath, [adapter, 'session-refresh'], {
       cwd: pluginDir,
@@ -733,7 +725,7 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     assert.equal(fs.readFileSync(configPath, 'utf8'), original);
   });
 
-  it('ignores outdated repo-owned files in drift notices for both Antigravity and Claude Code', () => {
+  it('matches main drift-notice behavior in Antigravity and Claude Code: ignores items-only reports and surfaces explicit hasDrift', () => {
     const f = fixture(['antigravity']);
     succeeds(bootstrap(f));
     const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
@@ -761,6 +753,7 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
       };
     };
 
+    // repo-context-check.js writes items[] without hasDrift (including generated repo-internal.mdc).
     write(
       reportPath,
       JSON.stringify({
@@ -768,40 +761,19 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
         repo_name: 'demo',
         items: [
           { path: 'CLAUDE.md', status: 'outdated' },
-          { path: '.agent/SKILL.md', status: 'outdated' },
-          { path: '.agent/INTERNAL.md', status: 'outdated' },
-          { path: '.claude/settings.json', status: 'outdated' },
-          { path: '.github/pull_request_template.md', status: 'aligned' },
+          { path: '.cursor/rules/repo-internal.mdc', status: 'outdated' },
+          { path: '.github/pull_request_template.md', status: 'outdated' },
         ],
       }),
     );
-    const customized = runBoth();
-    assert.doesNotMatch(customized.agy, /Repo template drift detected/);
-    assert.doesNotMatch(customized.claude, /Repo template drift detected/);
+    const itemsOnly = runBoth();
+    assert.doesNotMatch(itemsOnly.agy, /Repo template drift detected/);
+    assert.doesNotMatch(itemsOnly.claude, /Repo template drift detected/);
 
-    write(
-      reportPath,
-      JSON.stringify({
-        generated_at: new Date().toISOString(),
-        repo_name: 'demo',
-        items: [{ path: 'CLAUDE.md', status: 'placeholder_only' }],
-      }),
-    );
-    const placeholder = runBoth();
-    assert.match(placeholder.agy, /Repo template drift detected/);
-    assert.match(placeholder.claude, /Repo template drift detected/);
-
-    write(
-      reportPath,
-      JSON.stringify({
-        generated_at: new Date().toISOString(),
-        repo_name: 'demo',
-        items: [{ path: '.github/pull_request_template.md', status: 'outdated' }],
-      }),
-    );
-    const orgOutdated = runBoth();
-    assert.match(orgOutdated.agy, /Repo template drift detected/);
-    assert.match(orgOutdated.claude, /Repo template drift detected/);
+    write(reportPath, JSON.stringify({ hasDrift: true }));
+    const explicit = runBoth();
+    assert.match(explicit.agy, /Repo template drift detected/);
+    assert.match(explicit.claude, /Repo template drift detected/);
   });
 
   it('omits simpl-checks-pre-push on agy < 1.5.30, reports it in doctor, and enables it on >= 1.5.30', () => {

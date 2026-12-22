@@ -23,7 +23,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn, execFileSync } = require('node:child_process');
-const { OWNED_BY_REPO } = require('./repo-context-check');
 
 const FETCH_MIN_INTERVAL_SEC = Number(process.env.SIMPL_REFRESH_MIN_INTERVAL_SEC || 5 * 60);
 const STALE_WARN_SEC = Number(process.env.SIMPL_REFRESH_STALE_WARN_SEC || 7 * 24 * 3600);
@@ -431,24 +430,13 @@ function emitAntigravityContext(message) {
   );
 }
 
-function itemHasDrift(item) {
-  if (!item || typeof item.status !== 'string') return false;
-  if (item.status === 'missing' || item.status === 'placeholder_only') return true;
-  if (item.status === 'outdated') return !OWNED_BY_REPO.has(item.path);
-  return false;
-}
-
 function appendDriftNotice(cwd, message) {
   if (!cwd) return message;
   const reportPath = path.join(cwd, '.claude', '.simpl-repo-report.json');
   if (!fs.existsSync(reportPath)) return message;
   try {
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-    const hasItems = Array.isArray(report && report.items);
-    const hasDrift = hasItems
-      ? report.items.some(itemHasDrift)
-      : Boolean(report && report.hasDrift);
-    if (hasDrift) {
+    if (report && report.hasDrift) {
       return `${message}\n[simpl_knowledge] Repo template drift detected — run /bootstrap-repo-context or see ${reportPath}`;
     }
   } catch (e) {
