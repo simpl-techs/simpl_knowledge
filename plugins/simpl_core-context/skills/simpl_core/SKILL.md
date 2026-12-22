@@ -4118,23 +4118,30 @@ the lanes after the request path answered what it could.
 
 ### Location rules and the Nominatim query (location resolution, ENG-1562)
 
-The opening part of locations as an entity resolution kind: plain functions, with no
-table, network call or lane yet. Nothing calls them yet.
+How a location text is read, searched and linked: plain functions, with no table and no
+network call. The location lane (below) runs them on `geo.location_mentions`.
 
 ```python
 from simpl_core.services.dedup.resolution.location_answers import (
-    answer_fits_parent, link_from_answer, most_specific_code, town_search_url,
+    answer_fits_parent, link_from_answer, link_from_country_answer, link_from_region_answer,
+    most_specific_code, town_search_url,
 )
 from simpl_core.services.dedup.resolution.location_codes import checked_parent_code
 from simpl_core.services.dedup.resolution.location_query import query_url
 from simpl_core.services.dedup.resolution.location_rules import (
-    LocationLevel, LocationMention, apply_rules,
+    LocationLevel, LocationMention, LocationRule, apply_rules,
 )
 
 parent = checked_parent_code("MO", "IT")             # "IT-MO"; None for OT, VS, OG
 result = apply_rules(LocationMention("Carpi", "ITA", LocationLevel.TOWN, parent))
 url = query_url(result.query) if result.query else None   # result.country when answered
-link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
+# For the first two, link_from_answer would take a town that does not bear the name.
+if LocationRule.COUNTRY_AS_TOWN in result.rules:        # a town field, "Italy"
+    link = link_from_country_answer(answer, result.query.text, result.fallback)
+elif LocationRule.SUBDIVISION_AS_TOWN in result.rules:  # a free text, "Lombardia"
+    link = link_from_region_answer(answer, result.query.text, result.fallback)
+else:
+    link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
 # link.result or link.code, and link.verdict: is, or several for same-name towns
 answer_fits_parent(answer[0]["address"], parent)     # False under another province
 town_search_url(answer[0]["address"])                # a street's or shop's town, searched
@@ -4142,27 +4149,38 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
 
 - `apply_rules`: only a free text that is the company's own country is answered
   (`RulesResult.country`, ISO-3); a town field named like a country, another country and
-  any text of a company with no country go to the search. A country after the text is
-  dropped, gives the country a company lacks, or, when it is another one, is the country
-  searched; another one that is also a subdivision elsewhere ("Atlanta, Georgia") stays
-  in the text with no country filter. A subdivision named after the text ("Palmdale,
-  California", "Palmdale, CA", "Edinburgh, Scotland") or a code the cleaner would strip
-  ("Ospitaletto (BS)", "Pozzuoli, NA") becomes the parent and the rest goes on; a town
-  field that is only a subdivision name ("Milano") keeps its text. `RulesResult.rules`
-  names what fired.
+  any text of a company with no country go to the search (the first with the country as
+  its fallback, below). A country after the text is dropped, gives the country a company
+  lacks, or, when it is another one, is the country searched; another one that is also a
+  subdivision elsewhere ("Atlanta, Georgia") stays in the text with no country filter. A
+  subdivision named after the text ("Palmdale, California", "Palmdale, CA", "Edinburgh,
+  Scotland") or a code the cleaner would strip ("Ospitaletto (BS)", "Pozzuoli, NA")
+  becomes the parent and the rest goes on; a town field that is only a subdivision name
+  ("Milano") keeps its text. `RulesResult.rules` names what fired.
 - `RulesResult.fallback`: what the mention links to when its search finds no place, with
   no extra request. A free text that is only a subdivision name ("Milano", "Lombardia")
   is searched as a town by its plain text, with the subdivision as fallback
   (`link_from_region_answer`: the town only when it bears the name and lies inside, so
-  "Virginia" is not Virginia Beach); an area named around a town ("San Francisco Bay
-  Area", "Greater Boston", "Detroit Metro Area": grammar, no list) keeps its search,
-  with the parent it names ("Bay Area, California" -> US-CA), else the company's
-  country, as fallback, so "Greater London" keeps London. A country written twice
+  "Virginia" is not Virginia Beach). A town field that is only the name of its country (the
+  company's, or the one named after the text), in any form `country_alpha2` reads
+  ("Italy", "Italia", "USA"), has the country as fallback, and only a `city` or a `town`
+  that bears the name wins over it (`link_from_country_answer`, `CITY_KINDS`):
+  "Luxembourg" is the city, "España" (a suburb), "Österreich" (a hamlet) and "Argentina" (a
+  village) are the countries, "Italy" is not a hamlet whose name ends in "(Italy)", and no
+  result is the country, not a no-match. The first city or town of that name counts,
+  also after a smaller place of that name or a city of another. A subdivision known beside
+  it ("Italia, Lombardia", or the source's parent) is the fallback instead. A UK nation
+  alone in a town field of a UK company ("Scotland") is read the same way, with its own
+  code (GB-SCT) as fallback. A region's name alone ("Lombardia"), another country's name
+  alone, and a country's name alone for a company with none get no such fallback in a town
+  field. An area named around a town ("San Francisco Bay Area", "Greater Boston",
+  "Detroit Metro Area": grammar, no list) keeps its search, with the parent it names
+  ("Bay Area, California" -> US-CA), else the company's country, as fallback, so "Greater
+  London" keeps London. In a free text, a country written twice
   ("Luxembourg, Luxembourg") is searched, not answered.
 - Subdivision names are pycountry's local ones ("Lombardia"), read in each form pycountry
   writes ("Barcelona [Barcelona]", "Madrid, Comunidad de" as "Comunidad de Madrid"): an
-  English name ("Milan, Lombardy") is not read until `geo.locations` stores the English
-  names. Nominatim is asked with the clean name.
+  English name ("Milan, Lombardy") is not read. Nominatim is asked with the clean name.
 - `query_url`: `featureType=settlement` for a town field, the address layer otherwise;
   `countrycodes` for every country; a parent as `state` or `county` in a structured
   search, or at the end of the free text; English, address, name details, extra tags,
@@ -4176,9 +4194,10 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   subdivision makes the link `several`, at the deepest ISO level the namesakes share
   ("Springfield" in the US: the US), unless the first leads by `DOMINANCE` (0.10) on
   Nominatim's `importance` (San Diego, California stays). Namesakes in two countries give
-  a `several` link with no code. A region name counts only namesakes inside the region,
-  and the second search after a street only towns no ISO code of the street contradicts
-  (none: the street's deepest level).
+  a `several` link with no code. A region name counts only namesakes inside the region;
+  the second search after a street counts only towns no ISO code of the street contradicts
+  (none: the street's deepest level). `link_from_country_answer` is never `several`: cities
+  of a country's name with no clear first give the country.
   A street or shop result gets `town_search_url` (its town, under its province); with no
   town in its address, `most_specific_code`; `link_from_town_search` links to that level
   when the second search finds no town either. `answer_fits_parent`: a result whose ISO
@@ -4288,8 +4307,11 @@ batch = await rebuild_ancestors(db, links, after=last_id, limit=500, at=today)
   first-level subdivision; `link_from_city_search`: one town of that name there), placed
   first from its own answer; with none (a council area, same-name cities, a city-state
   whose search returns its boroughs) it lies in its own deepest level. No city is made from
-  an address name. An area or a code is its seeded level, which takes the answer's English
-  name and ids.
+  an address name. An area or a code is its seeded level, which takes the answer's ids
+  and never its name: saved filters compare level names. They are ISO's from the seed,
+  then the English ones simpl_api's one-time migration
+  `20261222115000_geo_english_level_names` writes by ISO code. The answer's name is one of
+  the level's `names` links.
 - When the ids of one answer name two rows of one kind, it gives a `same` link from the
   other row to the one to keep: the row with an ISO code, else the row the answer lands on;
   none between two rows that each hold their own Wikidata id (below). Nothing else happens:
