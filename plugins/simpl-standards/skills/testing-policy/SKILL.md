@@ -66,7 +66,7 @@ def test_batch_events_flushes_at_limit():
 - Test commands and queries separately. Query tests assert returned shape and filtering; command tests assert state transitions, idempotency under retry and concurrent-claim safety. The command/query model is in `architecture-discipline`, the retry and claim semantics in `state-and-persistence`.
 - Tests import as code does (`architecture-discipline` → *Imports across components*): a test may import its own component's modules, and reaches other components through their public names. When code moves, update the tests' imports; never add a shim to keep them green.
 - Delete tests pointing at removed modules: a failing import is signal, not noise.
-- Integration tests live next to the canonical code: tests follow the code home.
+- A test lives in its component's folder, integration tests too, and moves when the code moves. In simpl_core that is `tests/<component>/` (`tests/services/outreach/`, `tests/models/`) of the highest-layer component it imports. `simpl_core.testing` and `simpl_core.__main__` are tools and place no test (`helpers` in simpl_devops `policy/simpl_core.toml`). A flow across several components of that layer goes in `tests/flows/` or in the folder of one of them. Elsewhere `tests/` mirrors `src/`. The `test-placement` check flags a new or moved test in the wrong folder.
 
 ## Fixture data
 
