@@ -10260,7 +10260,7 @@ for the loan's customer for the rest of its life, after the loan ends too.
   (`release_connections`, reason `contact_left`, stage kept). A connection with a call (a
   call stage, Disqualified and Lost included, a booking or a charge) is left as it is
   (`ContactLeftOutcome.KEPT_FOR_CALL`: the caller asks the seller). Writes one
-  `lead.company.left` event (`source` reply/profile/backfill, `evidence` capped at 500
+  `lead.company.left` event (`source` reply/profile/backfill/seller, `evidence` capped at 500
   characters, `outcome`, `research_queued`) timed at `learned_at`. After a move or a
   release the old company goes back on simpl_flow's recheck lane
   (`services.autopilot.company_recheck.queue_company_recheck`): only when the seller's
@@ -10270,6 +10270,22 @@ for the loan's customer for the rest of its life, after the loan ends too.
   simpl_flow migration 178); otherwise the placeholder change is rolled back (savepoint).
   A moved person's lead is put on the new company when it still named the old one
   (`LeadRepository.replace_company`). It does not re-arm a walk: callers do.
+  **The seller's word** (`ContactLeftSource.SELLER`, `new_company_id` required) moves the
+  connection whatever its ICP pool holds: they chose the company. In the same transaction it
+  cancels what SimpL was about to write first
+  (`services.queued_work.cancel_queued_outreach`: LinkedIn invites, first messages, nudges
+  and their reviews; replies, follow-ons, a call's calendar invitation, cards that ask the
+  seller something and wake-ups stay) and marks the person's company addresses that are not
+  the new company's `other_organisation`
+  (`services.email.left_company_addresses.retire_addresses_at_left_company`; personal ones
+  and one they answered from stay, and while another customer works the person only those on
+  the old company's site are marked). The caller has the customer's plans follow in the same
+  transaction, with `services.strategy.person_departure.PersonDeparture(session)`: `let_go`
+  before the move (locks the company, then ends its plans' directives and branches on the
+  person, the thread still claimed: `DirectiveDelivery.end(keep_claim=True)`), and
+  `plan_at(units, at=…)` after it (admits each unit, `PoolEntry.MANUAL`, or asks for its
+  review; answers how each was admitted). Without `let_go` the new company's first plan reads
+  the person as held elsewhere, and the scan minutes later unclaims the moved connection.
 - **Borrower switched off:** the dispatch authority cancels anything a connection stamped
   with a loan (open or ended) still has queued once the loan's customer is switched off
   (`metadata.is_active = false`) or has no active pay-per-call subscription
