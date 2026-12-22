@@ -44,7 +44,7 @@ function appendLog(message, err) {
 
 function findAgyBin() {
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    if (!dir) continue;
+    if (!dir || !path.isAbsolute(dir)) continue;
     const candidate = path.join(dir, 'agy');
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
@@ -85,8 +85,10 @@ function detectAgyVersion() {
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
     const parts = parseSemver(out);
+    if (!parts) appendLog(`agy --version output unparseable (${bin}): ${out}`);
     return parts ? { raw: parts.join('.'), parts } : null;
-  } catch {
+  } catch (err) {
+    appendLog(`agy --version failed (${bin})`, err);
     return null;
   }
 }
@@ -285,13 +287,33 @@ function isManagedSkillDir(dirPath) {
   return fs.existsSync(path.join(dirPath, MANAGED_SKILL_MARKER));
 }
 
+function pruneStaleTmpEntries(dir, now = Date.now()) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!TMP_ENTRY_RE.test(entry.name)) continue;
+    const entryPath = path.join(dir, entry.name);
+    const st = fs.lstatSync(entryPath, { throwIfNoEntry: false });
+    if (st && now - st.mtimeMs > STALE_TMP_MS) {
+      fs.rmSync(entryPath, { recursive: true, force: true });
+    }
+  }
+}
+
 function syncDirectoryTree(srcDir, destDir, preserveNames = new Set()) {
   fs.mkdirSync(destDir, { recursive: true });
   const srcEntries = fs.readdirSync(srcDir, { withFileTypes: true });
   const srcNames = new Set(srcEntries.map((entry) => entry.name));
+  const now = Date.now();
 
   for (const existing of fs.readdirSync(destDir, { withFileTypes: true })) {
-    if (TMP_ENTRY_RE.test(existing.name)) continue;
+    if (TMP_ENTRY_RE.test(existing.name)) {
+      const tmpPath = path.join(destDir, existing.name);
+      const tmpStat = fs.lstatSync(tmpPath, { throwIfNoEntry: false });
+      if (tmpStat && now - tmpStat.mtimeMs > STALE_TMP_MS) {
+        fs.rmSync(tmpPath, { recursive: true, force: true });
+      }
+      continue;
+    }
     if (!srcNames.has(existing.name) && !preserveNames.has(existing.name)) {
       fs.rmSync(path.join(destDir, existing.name), { recursive: true, force: true });
     }
@@ -330,7 +352,7 @@ function stageNewSkill(destRoot, src, markerSet) {
       fs.renameSync(stageDir, targetDir);
       return 'synced';
     } catch (err) {
-      if (!['EEXIST', 'ENOTEMPTY', 'EISDIR', 'EPERM'].includes(err.code)) throw err;
+      if (!['EEXIST', 'ENOTEMPTY', 'EISDIR', 'ENOTDIR', 'EPERM'].includes(err.code)) throw err;
       const st = fs.lstatSync(targetDir, { throwIfNoEntry: false });
       if (st && st.isDirectory() && !st.isSymbolicLink() && isManagedSkillDir(targetDir)) {
         syncDirectoryTree(src.dir, targetDir, markerSet);
@@ -422,6 +444,9 @@ function main() {
     const catalogBytes = fs.existsSync(catalogSrc) ? fs.readFileSync(catalogSrc) : null;
 
     fs.mkdirSync(dest, { recursive: true });
+    pruneStaleTmpEntries(dest);
+    pruneStaleTmpEntries(path.join(dest, 'rules'));
+    pruneStaleTmpEntries(path.join(dest, 'scripts'));
     writeIfChanged(path.join(dest, 'plugin.json'), manifest);
     writeIfChanged(path.join(dest, 'rules', 'AGENTS.md'), rulesAgentsMd);
     writeIfChanged(path.join(dest, 'hooks.json'), hooksJson);

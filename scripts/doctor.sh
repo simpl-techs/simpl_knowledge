@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Verify detected agents against the authenticated cache; nonzero means incomplete.
 set -euo pipefail
-node - <<'JS'
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DOCTOR_SCRIPTS_DIR="$SCRIPT_DIR" node - <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -143,9 +144,20 @@ if (antigravity) section('Antigravity plugin + rules + hooks', () => {
   const postBash = hooks['simpl-checks-post-bash']?.PostToolUse;
   const flush = hooks['simpl-checks-flush']?.PreInvocation;
   const stop = hooks['simpl-checks-stop']?.Stop;
-  const { detectAgyVersion, supportsPrePushHook } = require(path.join(cache, 'scripts/shared-hooks/sync-antigravity-knowledge.js'));
-  const agyVersion = detectAgyVersion();
-  const expectPrePush = supportsPrePushHook(agyVersion);
+  const loadSyncHelpers = () => {
+    for (const candidate of [
+      path.join(cache, 'scripts/shared-hooks/sync-antigravity-knowledge.js'),
+      process.env.DOCTOR_SCRIPTS_DIR && path.join(process.env.DOCTOR_SCRIPTS_DIR, 'shared-hooks/sync-antigravity-knowledge.js'),
+    ].filter(Boolean)) {
+      if (!exists(candidate)) continue;
+      const mod = require(candidate);
+      if (typeof mod.detectAgyVersion === 'function' && typeof mod.supportsPrePushHook === 'function') return mod;
+    }
+    return null;
+  };
+  const syncHelpers = loadSyncHelpers();
+  const agyVersion = syncHelpers ? syncHelpers.detectAgyVersion() : null;
+  const expectPrePush = syncHelpers ? syncHelpers.supportsPrePushHook(agyVersion) : true;
   check(Array.isArray(refresh) && refresh.some(e => /adapter\.js\s+session-refresh/.test(e.command)), 'SessionStart session-refresh registered');
   check(Array.isArray(instincts) && instincts.some(e => /adapter\.js\s+load-instincts/.test(e.command)), 'SessionStart load-instincts registered');
   if (expectPrePush) {

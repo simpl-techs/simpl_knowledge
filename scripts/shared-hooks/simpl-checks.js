@@ -426,6 +426,9 @@ const antigravity = {
   stop: {
     requests(payload, _env, scratch) {
       const root = antigravityRoot(payload);
+      // Intentionally do not skip when fullyIdle === false: after a push simpl-checks wait
+      // stays running in the background; simpl-checks already ignores clean pushed diffs
+      // and holds each dirty tree at most once.
       if (
         payload.terminationReason !== 'NO_TOOL_CALL' ||
         payload.continuationActive === true ||
