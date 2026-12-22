@@ -18,7 +18,9 @@ function buildUpstream(temp) {
     return upstream;
   }
   const stage = path.join(temp, 'stage');
-  execFileSync('git', ['clone', '--quiet', root, stage]);
+  execFileSync('git', ['clone', '--quiet', '--no-checkout', root, stage]);
+  execFileSync('git', ['-C', stage, 'fetch', '--quiet', 'origin', 'HEAD']);
+  execFileSync('git', ['-C', stage, 'checkout', '--quiet', 'FETCH_HEAD']);
   const entries = dirty.split('\0');
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
@@ -54,7 +56,9 @@ function buildUpstream(temp) {
     GIT_COMMITTER_EMAIL: 'test@example.com',
   };
   execFileSync('git', ['-C', stage, 'add', '-A'], { env: gitEnv });
-  execFileSync('git', ['-C', stage, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '--quiet', '-m', 'test: working tree snapshot'], { env: gitEnv });
+  if (execFileSync('git', ['-C', stage, 'status', '--porcelain'], { encoding: 'utf8', env: gitEnv }).trim()) {
+    execFileSync('git', ['-C', stage, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '--quiet', '-m', 'test: working tree snapshot'], { env: gitEnv });
+  }
   execFileSync('git', ['clone', '--quiet', '--bare', stage, upstream]);
   execFileSync('git', ['--git-dir', upstream, 'update-ref', 'refs/heads/main', execFileSync('git', ['-C', stage, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()]);
   execFileSync('git', ['--git-dir', upstream, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
