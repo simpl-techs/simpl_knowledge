@@ -288,7 +288,7 @@ difference; do not append an export to the ledger to close it.
 
 Neither offers that export over an API, but both report the account's spend:
 OpenRouter's `/api/v1/credits` the cumulative usage, DeepSeek's `/user/balance` the
-balance left, each for the whole account whatever key asks. `src/simpl_tracker/jobs/provider_spend.py`
+balance left, each for the whole account. `src/simpl_tracker/jobs/provider_spend.py`
 (every 10 hours in simpl_flow's `cost_tracking_flow` on Prefect; dry run by default, `--apply`
 writes, always exits 0 and reports problems through `report_tracking_gap`) stores a
 snapshot of each in `provider_spend_snapshot`, then compares the last day of
@@ -301,7 +301,8 @@ ledger misses, net; `reconcile_providers.py` with an export says which requests.
 doppler run --config dev -- python -m simpl_tracker.jobs.provider_spend [--apply]
 ```
 
-It needs `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `SUPABASE_URL`,
+It needs `OPENROUTER_MANAGEMENT_KEY` (OpenRouter answers `/api/v1/credits` with 403 to an
+inference key, unless an admin of the organization created it), `DEEPSEEK_API_KEY`, `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY` and migration `20261013170100_provider_spend_snapshots`;
 the logic is in `simpl_tracker.provider_spend`.
 
@@ -546,9 +547,12 @@ model-level: OpenAI's `gpt-6.1-sol` and `gpt-6-luna` (`standard`; input, cache r
 reads by exact name every other model the book prices (a price entered by hand
 included) and the provider's models requested over 30 days; a page price that differs
 replaces the open one through the price holds. OpenAI's older models are read from the
-section's `Input` / `Cached input` / `Output` table, with no cache write. A priced model
-the page does not list keeps its price; a requested one with no price is reported and
-keeps its holds. Explicit provider amounts, including zero, stay final and
+section's `Input` / `Cached input` / `Output` table, with no cache write; one the page
+lists with its context limit (`gpt-5.4 (<272K context length)`) is read by its plain name,
+without the cache prices the page shows as `-`. A priced snapshot (`gpt-5.4-2026-03-05`, the
+name the answers carry) follows the name without its date unless the page lists it. A priced model the page does not list keeps
+its price; a listed one whose price cannot be read, and a requested one with no price, are
+reported and keep their holds. Explicit provider amounts, including zero, stay final and
 are excluded from the missing-pricing alert after migration `20261215101315`.
 
 ```bash

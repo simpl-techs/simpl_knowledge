@@ -3667,8 +3667,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   - else each side's own site: the crawl's stored pages (`CrawledSites`, the first
     `IDENTITY_PAGES`), or its landing page asked of the research API as a fetch
     (`HomePageFetches`: one page, internal, source type `entity_resolution`, purpose
-    `entity_confirm`; one fetch a site and week, so a pass on a later night of the week
-    reads what an earlier pass asked; a refused fetch is asked again next pass), read for
+    `entity_confirm`; one fetch a site every 7 days (`REUSE_FOR`), found under this
+    week's key or last week's, so a later pass reads what an earlier one asked; a refused fetch is asked again next pass), read for
     their structure only
     (`page_keys`: links and schema.org `sameAs`). `compare_sites`: both sides pointing at
     each other (a home that moved to the other's site, a declared page) is one company, and
@@ -3717,7 +3717,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The product's claims (entity resolution, build item 11)
 
 - **Pending claims are cases** (`resolution.claims`): `PendingClaims.read` turns the pending
-  rows of `sales.unresolved_company_claim` (least recently read first, stamped) and
+  rows of `sales.unresolved_company_claim` (stamped; in order: new claims but map listings,
+  claims within their first `FIRST_VISITS` visits, new map listings, the rest, which keeps one
+  claim in `REST_SHARE`; each least recently read first) and
   `sales.unresolved_lead_claim` (never stamped: the ladder's untried first, then its
   oldest tries, `least_recently_er_tried`), `CLAIMS_PER_PASS` of each, into mentions of their ledger `source`, the consumer
   (`inbound`, `crm_blocklist`, `conversation_processor`...), named by the claim's own name
@@ -4056,8 +4058,8 @@ the lanes after the request path answered what it could.
   `would_link` / `would_close` and writes nothing, the feed waits at its cursor, and
   simpl_flow runs no document pass. A link is a belief with no marker column (D5).
 - **The name research rung** (`resolution.name_research.NameResearchStage`,
-  `stage.name_research`, off until switched on): one web search per case and 30-day window
-  through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
+  `stage.name_research`, off until switched on): one web search per case every 30 days, found
+  under this window's key or the last one's, through the research API (`NameSearches`, `HomePageFetches`); sites a registry row holds
   become candidates, the others are read and shown to the judge as `S1..S3`
   (`site_options.HeldSites`), with no registry candidate too. Every LinkedIn page a site
   declares reaches its row; no publisher of the case's documents is a site. A search or
@@ -5124,7 +5126,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `pool_scope.daily_plan_budget` is dropped (`20261207210000`).
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
-    advisory lock and counts the first plans written today and those a claim holds, and
+    advisory lock and counts the first plans written today and those a claim holds, adds the
+    customers whose seats have no people searches left for one more (`out_of_searches`), and
     passes the customers with none left to `StrategyReviewRepository.claim_due(
     first_plans_wait=)`, which leaves their never-planned, unclaimed units waiting (no
     research, no defer). Runs at the same time never claim past a budget between them.
@@ -5212,9 +5215,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   It claims for `RUN_DEADLINE` (35 min) from its start and ends once nothing is due; a turn
   past `TURN_TIMEOUT` (15 min) is cancelled (`turn_failure.TurnTimedOut`) and its review
   given back. A review given back waits by its failure's kind (`services.strategy.turn_failure`):
-  a transient one (`is_transient`: a timeout, a dropped connection, a model call any of whose
-  attempts a provider did not answer, `call_failure.failed_on_infrastructure`) 1, 2, 4, 8,
-  16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
+  a transient one (`is_transient`: a timeout, a dropped connection, the storage of the pages
+  it reads down or refusing our key (`ObjectStorageError.is_outage` or a 401/403,
+  `row_store.is_storage_outage`), a model call
+  any of whose attempts a provider did not answer, `call_failure.failed_on_infrastructure`)
+  1, 2, 4, 8, 16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
   any other 1 hour, `failed` once the review has spent `MAX_ATTEMPTS` (3) claims. The kinds
   are counted apart (migration `20261221100000_strategy_review_transient_failures.sql`): a
   transient failure gives its claim back (`attempts` does not count it, as `defer`) and
@@ -5223,7 +5228,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   again after the same waits counted from its claim, at least `RECLAIM_AFTER` (`claim_due`'s
   `stranded_waits`, `turn_failure.TRANSIENT_WAITS`), until it would be the
   `MAX_TRANSIENT_ATTEMPTS`-th; abandoned then, the review keeps the earlier error after
-  `claim abandoned`. A host on an older simpl_core that resets a failed review zeroes
+  `claim abandoned`. The run raises `PlanningRunFailed` at its end when a company failed,
+  its message naming the first `ERRORS_NAMED` (5) with their error; a failure while it
+  checks the turns waiting for reads (`wake_landed_reads`) is logged
+  (`strategy.wake_landed_reads_failed`) and leaves them waiting. A host on an older simpl_core that resets a failed review zeroes
   `attempts` only, so deploy the planner (simpl-outreach) and simpl_flow together. `give_back(..., transient=, max_attempts=)` takes the failure's kind
   and the count of that kind that fails the review. `strategy_review.last_error`
   (`turn_failure.describe`: for a failed model call its kind and each attempt's provider,
@@ -5299,10 +5307,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   the turn runs with a searcher (`run_planning(..., searcher=TurnPeopleSearch(operations=
   DatabaseLinkedInOperations(db)))`, `planner_tools.TurnPeopleSearch`, wait 2 minutes). It
   reserves one `people_search` of the turn's three and searches at once on one of the
-  customer's seats (`ProfileReads.search_seat`: one the extension proxy has online now first,
+  customer's seats with people searches left today (`ProfileReads.search_seat`: one the
+  extension proxy has online now first,
   by the check its admission refuses an `extension_offline` search with
   (`extension_proxy.research_seat_online` under the active runtime config's
   `presence_stale_seconds`);
+  then one with `SEARCHES_PER_FIRST_PLAN` searches left, so a search is not cut short;
   then the one whose `company_people_api` / `company_people` / `company_people_search`
   pacing slot frees up soonest; then the one running the fewest searches; seats still equal
   in an order the unit sets, so turns at once spread over the seats) through
@@ -6219,24 +6229,50 @@ UI action `createInstantRepost` (flagship-web), not the voyager API. `post_comme
 `post_repost` set `redispatch: false` (never handed to an extension twice); one that times
 out fails as `outcome_unknown`, never retried.
 
-**One count of a seat's profile views** (`repositories.extension_proxy.seat_views`, extension plan
+**A seat's daily limits, held where each request is written**
+(`repositories.extension_proxy.seat_daily_limits`): a `DailyLimit` is one kind of LinkedIn
+request a seat makes a limited number of a UTC day, and
+`ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
+call) refuses one past it, nothing written, so a new caller needs no check of its own. The
+caller gets `LinkedInOperationError` (not retryable) with the limit's `code`:
+
+| Limit | Operations | A day | `code` |
+|---|---|---|---|
+| `PROFILE_VIEWS` | `profile_positions` | `view_daily_limit` | `seat_views_spent` (`SEAT_VIEWS_SPENT`) |
+| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (100) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
+| `REACTIONS`, `COMMENTS`, `REPOSTS` | `post_reaction`, `post_comment`, `post_repost` | `reaction_`, `comment_`, `repost_daily_limit` | `seat_reactions_spent`, `seat_comments_spent`, `seat_reposts_spent` |
+
+`spent_today(session, user_id, limit, now=)` returns `SeatSpend(limit, spent)` (`.left`):
+every source's requests of the kind today, whatever came of them. To spend one outside
+`admit_request`, hold `lock_daily_limit(session, user_id, limit)` (a transaction advisory
+lock) from the count to the commit. A new LinkedIn operation that needs a limit joins
+`DAILY_LIMIT_OF` through its `DailyLimit`. Research's people searches are written in SQL,
+which holds the same 100 (`extension_proxy.research_search_seat_refusal`, migration
+`20261222150100`) before the policy's own smaller number.
+**A search refused for the day says nothing about the company**
+(`search_batches.connection_lost` is true for it): `ProfileReads.search_seat` leaves out the
+seats with none left (`people_searches_made`), so another seat of the customer searches.
+First plans wait, unclaimed and not overdue, as with a spent first-plan budget
+(`ProfileReads.out_of_searches`): while the customer's online seats have fewer than
+`SEARCHES_PER_FIRST_PLAN` (5) searches left for each first plan already claimed and one more,
+and, once a seat ran out, until one with searches left is online (at most to the end of the
+next UTC day). `FirstPlanBudget.out_of_searches` says it of a customer: its due first plans
+are then not overdue, whatever `claim_room` says. Re-plans, replies and acceptances never wait. A referral's colleague search
+(`LinkedInProfileSearcher`) refused for the day is due again every 15 minutes, not counted as
+a failure.
+
+**One count of a seat's profile views** (`repositories.extension_proxy.seat_daily_limits`, extension plan
 X8, Q17 (a); the review of simpl_core#549, I1): every profile a seller's extension opens is a
 `profile_positions` proxy request, whoever asked (light-move views, employment checks,
 simpl_flow's fresh profiles, research's seat reads), and they all spend the one
-`view_daily_limit`. `seat_views_today(session, user_id, now=)` returns `SeatViews(limit,
-spent)` (`.left`): the seat's `profile_positions` requests since the start of the UTC day,
+`view_daily_limit`. `spent_today(session, user_id, PROFILE_VIEWS, now=)` counts the seat's `profile_positions` requests since the start of the UTC day,
 any `source_type`, plus a light-move view claimed (`RUNNING`) whose request is not written
 yet, once (`extension_proxy.seat_profile_views_since`, an owner-rights function that returns
 a number; `research_read_repository.seat_profile_views_since(session, user_id, since)`;
 partial index `extension_proxy_request_profile_views_idx`, migration `20261119150100`).
 `LightMoveQueue.done_today` is not added: it would count light-move views twice.
-**The limit is kept where a view is written, so a new caller needs no check of its own:**
-`ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
-call) refuses a `profile_positions` request past it, and `fetch_profile_positions` then
-raises `LinkedInOperationError(code=SEAT_VIEWS_SPENT)` (`"seat_views_spent"`, not
-retryable), nothing written; research's admission refuses it inside its function. Both hold
-`lock_seat_views(session, user_id)` (a transaction advisory lock) from the count to the
-commit, as the light-move executor does for its claim, which counts once, as its request.
+Research's admission refuses a view past the limit inside its function, under the same lock;
+a light move's claim, taken under it too, counts once, as its request.
 **A caller that needs to know where the person works, not the view, never opens the profile
 itself: it asks the research API.** `services.strategy.profile_read_requests.
 ProfileReadRequests(db.session_scope, OsintRequests(...)).read(lead_id, user_id=,
@@ -7387,6 +7423,7 @@ async for read in requests.follow(admission.request_id, max_wait_s=120):
     ...  # reads every 1 s (at least retry_after_s); yields reads with news; stops when
          # read.complete or the time is up
 heads = await requests.heads(open_request_ids)  # many states in one query
+asked = await requests.submitted(keys)  # internal submits by idempotency key; takes no lock
 ```
 
 - **Answer within a time budget** (picked-fixes plan X73): `follow` already stops at
@@ -7669,7 +7706,7 @@ heads = await requests.heads(open_request_ids)  # many states in one query
 - **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
   is `simpl_core.testing.FakeClock`, still importable from here):
   - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `latest`, `history`, and the watch calls above); type your dependency with it.
+    `submitted`, `latest`, `history`, and the watch calls above); type your dependency with it.
     `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
@@ -7922,7 +7959,8 @@ async with S3ObjectStore(config) as store:
 `OBJECT_STORAGE_SECRET_ACCESS_KEY` and optional `OBJECT_STORAGE_ADDRESSING_STYLE`.
 Persist the reference's fields, never a signed URL. A missing object raises
 `ObjectNotFoundError` and a corrupt one `ObjectChecksumMismatchError`; neither comes
-back as empty content. Keys with `.` or `..` segments are rejected.
+back as empty content. `ObjectStorageError.is_outage` says whether the store itself failed
+(5xx, 429, no answer), so the same request may succeed later. Keys with `.` or `..` segments are rejected.
 
 A body too large to hold in memory goes up as a multipart upload. Each part is signed
 with its own SHA-256; the caller hashes the whole body as it goes and passes the digest
@@ -8081,6 +8119,11 @@ await posts.build_index("vector")            # sections of a declared vector or 
   it confirms the lease and writes again after 5 s, 30 s and 120 s
   (`WRITE_RETRY_PAUSES_S`, log `row_store.write_retry`), holding the lease. A lease
   found taken, any other error, or the fourth failure is raised as before.
+- **A read is not retried here.** `is_storage_outage(error)` says whether one failed
+  because the storage behind the tables was down or refused the key, so the caller may
+  read again later; a
+  file the table names and the store does not have is no outage. Lance marks these errors
+  only in their text and raises them as `OSError` or `ValueError`.
 - **No commit or read scans more as the table grows.** A commit finds the stored rows
   of its keys through the key index (key and row_version only, `KEYS_PER_LOOKUP` (10k)
   keys a read) and replaces them in one Lance commit. The lookup's memory still grows
@@ -10457,8 +10500,11 @@ the two upload posts) need extension 4.0.320; apply it once the sends flow runs 
   browser older than they need), stays PENDING, due again in 15 minutes, and the task
   behind it is looked at. So switching a send operation off holds its tasks and fails none.
   An old browser raises the alert `linkedin_sends_wait_for_the_seats_browser`, one per seat.
-- **A message is posted once** (read, write, read). The profile card says whether the
-  lead is a connection; the whole thread is read, as the extension reads it, and what SimpL
+- **A message is posted once** (read, write, read). A lead SimpL holds as a connection of the
+  seat, with a member id and no sign of a removal (`linkedin_removal.connection_removed`, the strategy's
+  rule), is messaged without opening their profile (`SendTask.connected`); for anyone else the profile card says whether they are a
+  connection. After LinkedIn refuses a post to a known connection (429 aside) the card is read
+  once, so a removed connection fails as `NOT_CONNECTED_ERROR`; nothing is posted again. The whole thread is read, as the extension reads it, and what SimpL
   lacks is saved, so the guard sees a reply an earlier sync missed (the events read goes back
   25 pages; GraphQL answers its newest page only, taken as it is even when SimpL holds nothing
   of the thread);
