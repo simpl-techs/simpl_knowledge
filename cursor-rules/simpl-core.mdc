@@ -10205,7 +10205,10 @@ for the loan's customer for the rest of its life, after the loan ends too.
   calendars wrote on (`is_meeting_notice`), one its owner works for another customer, one
   where another outside person wrote and the lead, copied in, never did, and all of them when
   the lead is a teammate (a user's own address among the email contacts, or a user's LinkedIn
-  profile). Where the lead wrote too, the other outside people's messages are left out.
+  profile). Where the lead wrote too, the other outside people's messages are left out. A
+  message already read with this lead is left out by its provider id: two users on one
+  LinkedIn account each store the account's conversations (`viewer_user_id`'s own copy stays:
+  it is the one they may read).
 - **Team table:** `TeamHandoffService.sync(C)` projects every identity ever lent to C as a
   `hands_off` row (C's rules win, else the latest loan's `handoff_to_user_id`);
   `HandoffSyncResult.unrouted_identity_ids` names those nobody takes calls for (a loan writer
