@@ -10500,8 +10500,11 @@ the two upload posts) need extension 4.0.320; apply it once the sends flow runs 
   browser older than they need), stays PENDING, due again in 15 minutes, and the task
   behind it is looked at. So switching a send operation off holds its tasks and fails none.
   An old browser raises the alert `linkedin_sends_wait_for_the_seats_browser`, one per seat.
-- **A message is posted once** (read, write, read). The profile card says whether the
-  lead is a connection; the whole thread is read, as the extension reads it, and what SimpL
+- **A message is posted once** (read, write, read). A lead SimpL holds as a connection of the
+  seat, with a member id and no sign of a removal (`linkedin_removal.connection_removed`, the strategy's
+  rule), is messaged without opening their profile (`SendTask.connected`); for anyone else the profile card says whether they are a
+  connection. After LinkedIn refuses a post to a known connection (429 aside) the card is read
+  once, so a removed connection fails as `NOT_CONNECTED_ERROR`; nothing is posted again. The whole thread is read, as the extension reads it, and what SimpL
   lacks is saved, so the guard sees a reply an earlier sync missed (the events read goes back
   25 pages; GraphQL answers its newest page only, taken as it is even when SimpL holds nothing
   of the thread);
