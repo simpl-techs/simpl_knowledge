@@ -429,7 +429,6 @@ const antigravity = {
       if (
         payload.terminationReason !== 'NO_TOOL_CALL' ||
         payload.continuationActive === true ||
-        payload.fullyIdle === false ||
         !root
       ) {
         return [];

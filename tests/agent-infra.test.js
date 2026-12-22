@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync, execFileSync } = require('node:child_process');
+const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const temporary = [];
 function write(file, data) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, data); }
@@ -562,10 +562,9 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     assert.notEqual(doctor.status, 0);
     assert.match(doctor.stdout, /missing or incorrect Antigravity skill git-workflow/);
 
-    // Migrates legacy cache symlinks to real copied directories (no escaping symlinks),
-    // and recovers cleanly from an interrupted sync without a central state file.
+    // Once the conflicting personal symlink is removed, sync creates a real managed copy
+    // and recovers cleanly if a file inside a managed skill dir disappears.
     fs.unlinkSync(skillDest);
-    fs.symlinkSync(path.join(f.cache, 'plugins/simpl-standards/skills/git-workflow'), skillDest);
     succeeds(syncAntigravity(f));
     const st = fs.lstatSync(skillDest);
     assert.ok(st.isDirectory() && !st.isSymbolicLink());
@@ -603,7 +602,11 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     // Match exact schema written by repo-context-check.js (items[].status, no top-level hasDrift).
     write(
       path.join(f.temp, '.claude/.simpl-repo-report.json'),
-      JSON.stringify({ generated_at: new Date().toISOString(), repo_name: 'demo', items: [{ path: 'CLAUDE.md', status: 'outdated' }] }),
+      JSON.stringify({
+        generated_at: new Date().toISOString(),
+        repo_name: 'demo',
+        items: [{ path: '.github/pull_request_template.md', status: 'outdated' }],
+      }),
     );
 
     const result = run(f, process.execPath, [adapter, 'session-refresh'], {
@@ -720,5 +723,150 @@ describe('Antigravity sync, doctor, and SessionStart adapter', () => {
     assert.notEqual(doctor.status, 0);
     assert.match(doctor.stdout, /Antigravity plugin enabled/);
     assert.equal(fs.readFileSync(configPath, 'utf8'), original);
+  });
+
+  it('ignores outdated repo-owned files in drift notices for both Antigravity and Claude Code', () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const adapter = path.join(pluginDir, 'scripts/adapter.js');
+    const refreshScript = path.join(f.cache, 'scripts/shared-hooks/session-refresh.js');
+    const repoDir = path.join(f.temp, 'opted-in-repo');
+    const reportPath = path.join(repoDir, '.claude/.simpl-repo-report.json');
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    const runBoth = () => {
+      const agyRes = run(f, process.execPath, [adapter, 'session-refresh'], {
+        cwd: pluginDir,
+        env: { ...f.env, SIMPL_CHECKS_SKIP_REFRESH: '1' },
+        input: JSON.stringify({ hookEventName: 'SessionStart', cwd: repoDir, workspacePaths: [repoDir] }),
+      });
+      succeeds(agyRes);
+      const claudeRes = run(f, process.execPath, [refreshScript, '--claude-session-hook'], {
+        cwd: repoDir,
+        env: { ...f.env, SIMPL_CHECKS_SKIP_REFRESH: '1' },
+      });
+      succeeds(claudeRes);
+      return {
+        agy: JSON.parse(agyRes.stdout).injectSteps[0].systemMessage.systemMessage,
+        claude: JSON.parse(claudeRes.stdout).hookSpecificOutput.additionalContext,
+      };
+    };
+
+    write(
+      reportPath,
+      JSON.stringify({
+        generated_at: new Date().toISOString(),
+        repo_name: 'demo',
+        items: [
+          { path: 'CLAUDE.md', status: 'outdated' },
+          { path: '.agent/SKILL.md', status: 'outdated' },
+          { path: '.agent/INTERNAL.md', status: 'outdated' },
+          { path: '.claude/settings.json', status: 'outdated' },
+          { path: '.github/pull_request_template.md', status: 'aligned' },
+        ],
+      }),
+    );
+    const customized = runBoth();
+    assert.doesNotMatch(customized.agy, /Repo template drift detected/);
+    assert.doesNotMatch(customized.claude, /Repo template drift detected/);
+
+    write(
+      reportPath,
+      JSON.stringify({
+        generated_at: new Date().toISOString(),
+        repo_name: 'demo',
+        items: [{ path: 'CLAUDE.md', status: 'placeholder_only' }],
+      }),
+    );
+    const placeholder = runBoth();
+    assert.match(placeholder.agy, /Repo template drift detected/);
+    assert.match(placeholder.claude, /Repo template drift detected/);
+
+    write(
+      reportPath,
+      JSON.stringify({
+        generated_at: new Date().toISOString(),
+        repo_name: 'demo',
+        items: [{ path: '.github/pull_request_template.md', status: 'outdated' }],
+      }),
+    );
+    const orgOutdated = runBoth();
+    assert.match(orgOutdated.agy, /Repo template drift detected/);
+    assert.match(orgOutdated.claude, /Repo template drift detected/);
+  });
+
+  it('omits simpl-checks-pre-push on agy < 1.5.30, reports it in doctor, and enables it on >= 1.5.30', () => {
+    const f = fixture(['antigravity']);
+    const fakeAgy = path.join(f.bin, 'agy');
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const hooksPath = path.join(pluginDir, 'hooks.json');
+    const setAgyVersion = (ver) => {
+      write(fakeAgy, `#!/usr/bin/env sh\necho "${ver}"\n`);
+      fs.chmodSync(fakeAgy, 0o755);
+    };
+
+    setAgyVersion('1.5.29');
+    const bootOld = bootstrap(f);
+    succeeds(bootOld);
+    assert.match(bootOld.stdout, /pre-push hook omitted on agy 1\.5\.29 < 1\.5\.30/);
+    assert.match(bootOld.stdout, /PreToolUse simpl-checks pre-push omitted on agy 1\.5\.29/);
+    assert.match(bootOld.stdout, /doctor OK/);
+    const oldHooks = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    assert.equal(oldHooks['simpl-checks-pre-push'], undefined);
+    assert.ok(oldHooks['simpl-checks-post-edit']);
+    assert.ok(oldHooks['simpl-checks-stop']);
+
+    // Stale pre-push hook left on agy < 1.5.30 must fail doctor.
+    oldHooks['simpl-checks-pre-push'] = { PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: 'node simpl-checks.js antigravity pre-push' }] }] };
+    write(hooksPath, `${JSON.stringify(oldHooks, null, 2)}\n`);
+    const staleDoctor = run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]);
+    assert.notEqual(staleDoctor.status, 0);
+    assert.match(staleDoctor.stdout, /✗ PreToolUse simpl-checks pre-push omitted on agy 1\.5\.29/);
+
+    // Upgrading agy to >= 1.5.30 re-enables pre-push on next sync.
+    setAgyVersion('1.5.30');
+    succeeds(syncAntigravity(f));
+    const newHooks = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    assert.ok(newHooks['simpl-checks-pre-push']);
+    const upgradedDoctor = run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]);
+    succeeds(upgradedDoctor);
+    assert.match(upgradedDoctor.stdout, /PreToolUse simpl-checks pre-push registered/);
+  });
+
+  it('completes concurrent first-time syncs cleanly without conflicts or leftover temp dirs', async () => {
+    const f = fixture(['antigravity']);
+    succeeds(bootstrap(f));
+    const pluginDir = path.join(f.home, '.gemini/config/plugins/simpl-knowledge');
+    const syncScript = path.join(root, 'scripts/shared-hooks/sync-antigravity-knowledge.js');
+
+    const spawnAsync = () =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [syncScript, f.cache], {
+          cwd: root,
+          env: f.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.stderr.on('data', (chunk) => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', (status) => resolve({ status, stdout, stderr }));
+      });
+
+    for (let round = 0; round < 3; round += 1) {
+      fs.rmSync(pluginDir, { recursive: true, force: true });
+      const results = await Promise.all([spawnAsync(), spawnAsync(), spawnAsync(), spawnAsync()]);
+      for (const res of results) {
+        assert.equal(res.status, 0, `round ${round}: ${res.stdout}\n${res.stderr}`);
+        assert.match(res.stdout, /antigravity: plugin synced/);
+      }
+      const rootEntries = fs.readdirSync(pluginDir);
+      const skillEntries = fs.readdirSync(path.join(pluginDir, 'skills'));
+      assert.equal(rootEntries.some((n) => n.endsWith('.tmp')), false, rootEntries.join(', '));
+      assert.equal(skillEntries.some((n) => n.endsWith('.tmp')), false, skillEntries.join(', '));
+      succeeds(run(f, 'bash', [path.join(root, 'scripts/doctor.sh')]));
+    }
   });
 });

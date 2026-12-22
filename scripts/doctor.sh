@@ -39,6 +39,7 @@ const cursor = command('cursor') || exists(path.join(home, '.cursor')) || exists
 const claude = command('claude') || exists(path.join(home, '.claude/plugins/installed_plugins.json'));
 const codex = command('codex') || exists(path.join(home, '.codex')) || exists(path.join(home, '.agents/skills'));
 const antigravity = command('agy')
+  || (() => { try { fs.accessSync(path.join(home, '.local/bin/agy'), fs.constants.X_OK); return true; } catch { return false; } })()
   || exists(path.join(home, '.gemini/antigravity'))
   || exists(path.join(home, '.gemini/antigravity-cli'))
   || exists(path.join(home, '.gemini/antigravity-ide'))
@@ -142,9 +143,16 @@ if (antigravity) section('Antigravity plugin + rules + hooks', () => {
   const postBash = hooks['simpl-checks-post-bash']?.PostToolUse;
   const flush = hooks['simpl-checks-flush']?.PreInvocation;
   const stop = hooks['simpl-checks-stop']?.Stop;
+  const { detectAgyVersion, supportsPrePushHook } = require(path.join(cache, 'scripts/shared-hooks/sync-antigravity-knowledge.js'));
+  const agyVersion = detectAgyVersion();
+  const expectPrePush = supportsPrePushHook(agyVersion);
   check(Array.isArray(refresh) && refresh.some(e => /adapter\.js\s+session-refresh/.test(e.command)), 'SessionStart session-refresh registered');
   check(Array.isArray(instincts) && instincts.some(e => /adapter\.js\s+load-instincts/.test(e.command)), 'SessionStart load-instincts registered');
-  check(Array.isArray(prePush) && prePush.some(g => g.matcher === 'run_command' && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity pre-push'))), 'PreToolUse simpl-checks pre-push registered');
+  if (expectPrePush) {
+    check(Array.isArray(prePush) && prePush.some(g => g.matcher === 'run_command' && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity pre-push'))), 'PreToolUse simpl-checks pre-push registered');
+  } else {
+    check(!prePush, `PreToolUse simpl-checks pre-push omitted on agy ${agyVersion.raw} (< 1.5.30; upgrade agy to enable)`);
+  }
   check(Array.isArray(postEdit) && postEdit.some(g => g.matcher && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity post-edit'))), 'PostToolUse simpl-checks post-edit registered');
   check(Array.isArray(postBash) && postBash.some(g => g.matcher === 'run_command' && (g.hooks || []).some(h => /simpl-checks\.js/.test(h.command) && h.command.endsWith('antigravity post-bash'))), 'PostToolUse simpl-checks post-bash registered');
   check(Array.isArray(flush) && flush.some(e => /simpl-checks\.js/.test(e.command) && e.command.endsWith('antigravity flush-pending')), 'PreInvocation simpl-checks flush-pending registered');

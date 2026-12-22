@@ -281,7 +281,7 @@ describe('simpl-checks from Antigravity', () => {
     assert.equal(sent[1].tool_response, 'https://github.com/simpl-techs/example/pull/42\n');
   });
 
-  it('dates Stop from Antigravity transcript created_at, emits decision continue, and skips continuationActive or errors', () => {
+  it('dates Stop from Antigravity transcript created_at, keeps running when fullyIdle is false, emits decision continue, and skips continuationActive or errors', () => {
     const dir = temp(); fakeSimplChecks(dir);
     const transcript = path.join(dir, 'transcript.jsonl');
     fs.writeFileSync(transcript, `${JSON.stringify({ step_index: 0, created_at: '2026-12-21T10:00:00Z' })}\n`);
@@ -295,14 +295,16 @@ describe('simpl-checks from Antigravity', () => {
     };
 
     const continued = requests('antigravity', 'stop', { ...stopPayload, continuationActive: true }, {});
-    const waitingBg = requests('antigravity', 'stop', { ...stopPayload, fullyIdle: false }, {});
+    const withBgWait = requests('antigravity', 'stop', { ...stopPayload, fullyIdle: false }, {});
     const missingTranscript = requests('antigravity', 'stop', { ...stopPayload, transcriptPath: '' }, {});
     const errored = requests('antigravity', 'stop', { ...stopPayload, terminationReason: 'ERROR' }, {});
     const heldStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: JSON.stringify(cards('Run tests.')) });
     const cleanStop = hook(dir, ['antigravity', 'stop'], stopPayload, { FAKE_ANSWER: '' });
 
     assert.deepEqual(continued, []);
-    assert.deepEqual(waitingBg, []);
+    assert.equal(withBgWait.length, 1);
+    assert.equal(withBgWait[0]._harness, 'antigravity');
+    assert.equal(withBgWait[0]._session_started_at, '2026-12-21T10:00:00Z');
     assert.deepEqual(missingTranscript, []);
     assert.deepEqual(errored, []);
     assert.equal(heldStop.status, 0, heldStop.stderr);

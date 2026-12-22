@@ -8,7 +8,7 @@
  * - Cursor: node adapter.js session-refresh (stdin has _harness: cursor)
  * - Claude Code: session-start-refresh.sh → --claude-session-hook
  * - Codex: SessionStart in ~/.codex/hooks.json (sync-codex-knowledge.js) → --codex-session-hook
- * - Antigravity: node ./scripts/adapter.js session-refresh → --antigravity-session-hook (or stdin _harness: antigravity)
+ * - Antigravity: node ./scripts/adapter.js session-refresh → --antigravity-session-hook
  *
  * Throttle: skip network fetch when state.json already records the same origin/main sha
  * checked within FETCH_MIN_INTERVAL_SEC (default 5m). Heavy work (reset, mdc copy) runs
@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn, execFileSync } = require('node:child_process');
+const { OWNED_BY_REPO } = require('./repo-context-check');
 
 const FETCH_MIN_INTERVAL_SEC = Number(process.env.SIMPL_REFRESH_MIN_INTERVAL_SEC || 5 * 60);
 const STALE_WARN_SEC = Number(process.env.SIMPL_REFRESH_STALE_WARN_SEC || 7 * 24 * 3600);
@@ -430,7 +431,12 @@ function emitAntigravityContext(message) {
   );
 }
 
-const DRIFT_STATUSES = new Set(['missing', 'placeholder_only', 'outdated']);
+function itemHasDrift(item) {
+  if (!item || typeof item.status !== 'string') return false;
+  if (item.status === 'missing' || item.status === 'placeholder_only') return true;
+  if (item.status === 'outdated') return !OWNED_BY_REPO.has(item.path);
+  return false;
+}
 
 function appendDriftNotice(cwd, message) {
   if (!cwd) return message;
@@ -438,10 +444,10 @@ function appendDriftNotice(cwd, message) {
   if (!fs.existsSync(reportPath)) return message;
   try {
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
-    const items = Array.isArray(report && report.items) ? report.items : [];
-    const hasDrift =
-      Boolean(report && report.hasDrift) ||
-      items.some((item) => item && DRIFT_STATUSES.has(item.status));
+    const hasItems = Array.isArray(report && report.items);
+    const hasDrift = hasItems
+      ? report.items.some(itemHasDrift)
+      : Boolean(report && report.hasDrift);
     if (hasDrift) {
       return `${message}\n[simpl_knowledge] Repo template drift detected — run /bootstrap-repo-context or see ${reportPath}`;
     }
@@ -583,7 +589,6 @@ function refreshSync({ cwd, needMdc, emit, syncCursorInternal = needMdc }) {
   });
   if (emit === 'cursor') emitCursorContext(message);
   if (emit === 'claude') emitSessionStartContext(message);
-  if (emit === 'antigravity') emitAntigravityContext(message);
   return result;
 }
 
@@ -715,7 +720,6 @@ async function main() {
   try {
     const payload = await readStdin();
     const fromCursor = payload && payload._harness === 'cursor';
-    const fromAntigravity = payload && payload._harness === 'antigravity';
     const cursorRulesDir = path.join(home(), '.cursor', 'rules');
     const needMdc = fromCursor || fs.existsSync(cursorRulesDir);
     const cwd =
@@ -727,21 +731,6 @@ async function main() {
       // sessionStart needs additional_context on stdout before exit.
       refreshSync({ cwd, needMdc, emit: 'cursor' });
       if (cwd) runRepoContextCheck(cwd, '--from-refresh-worker');
-      return process.exit(0);
-    }
-
-    if (fromAntigravity) {
-      const result = refreshSync({ cwd, needMdc, emit: null, syncCursorInternal: false });
-      if (cwd) runRepoContextCheck(cwd, '--from-refresh-worker');
-      const message = appendDriftNotice(
-        cwd,
-        buildContextMessage({
-          sha: result.sha,
-          error: result.error,
-          fromCursor: false,
-        }),
-      );
-      emitAntigravityContext(message);
       return process.exit(0);
     }
 

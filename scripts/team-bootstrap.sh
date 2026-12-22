@@ -99,6 +99,7 @@ else
 fi
 
 if command -v agy >/dev/null 2>&1 \
+  || [ -x "${HOME}/.local/bin/agy" ] \
   || [ -d "${HOME}/.gemini/antigravity" ] \
   || [ -d "${HOME}/.gemini/antigravity-cli" ] \
   || [ -d "${HOME}/.gemini/antigravity-ide" ] \
