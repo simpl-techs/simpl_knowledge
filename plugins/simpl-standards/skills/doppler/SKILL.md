@@ -25,14 +25,14 @@ Check: a process started this way sees the shared keys, and `.env` holds only `D
 
 ## Model keys: production keys only in production
 
-The cost ledger and each provider's bill tell production from tests only by the API key. A test run with a production key is counted as production, and nobody can say where the money went.
+Each provider's bill tells production from tests only by the API key. The cost ledger also counts a call that ran on a laptop or in CI as a test, but only when it went through `simpl_tracker`. A test run with a production key lands in production's bill, and nobody can say where the money went.
 
 - A model key (the list is `scripts/doppler/model-keys.txt`: OpenAI, OpenRouter, DeepSeek, Cheaper Inference, Anthropic, Gemini, Azure OpenAI; Nebius and AssemblyAI keep one shared key by decision) has two different values: the production key on `prd`, and a separate key created at the provider on `dev` and `stg`.
 - The `prd` key runs only in production: Cloud Run, Vercel Production, Prefect deployments, scheduled GitHub workflows. Never on a laptop, in a test, a local script, a backfill, a notebook, an eval, a trial of an agent or a prompt, or an agent session, not even for one call. A one-off job run from a laptop on production data is still a local run: dev key.
 - Every local run and every test calls models with the `dev` key (`doppler run --config dev -- …`).
 - If `dev` has no key for the provider you need, or the one it has is the production key: **stop and ask Raff, Iacopo or Flavio for a dev key.** Do not copy the prd key, do not run with `--config prd`, do not use a personal key or any key outside Doppler. Waiting for the key is the right outcome; a test paid with the prod key is not.
 - Every call, local ones included, goes through `simpl_tracker` with its process and sub-process (`state-and-persistence`, Observability).
-- A dev key is another key, not another wallet: OpenRouter keys draw on the account's one balance, the one production runs on. Before a long eval or a batch of agent trials, read the provider balance and estimate the run's cost; stop if it would leave production short. On 2026-12-14 an onboarding eval on the dev OpenRouter key used up the credit and the outreach canary and simpl-ops failed with 402.
+- A dev key is another key, not another wallet: at OpenRouter, DeepSeek and OpenAI all our keys spend one balance per provider, the one production runs on. Before a long eval or a batch of agent trials, estimate the run's cost and read the balance with the dev key: `GET https://api.deepseek.com/user/balance`, `GET https://openrouter.ai/api/v1/credits` (403 on some projects' keys). OpenAI has no such call for a key. Where you cannot read it, ask Raff, Iacopo or Flavio before you start, never a stronger key. Stop if the run would leave production short.
 
 Maintainers:
 
