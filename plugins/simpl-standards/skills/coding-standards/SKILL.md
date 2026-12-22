@@ -44,6 +44,7 @@ They apply to every piece of code at simpl and sit above style and any single de
 | Threading typed data through layers (no re-extracting from rendered output), single-source state resolution, validation layering, DTO/output invariants, failure surfacing vs silent no-op, fixture/PII data | `data-flow-discipline` |
 | Writing or reviewing tests | `testing-policy` |
 | Anything that could already be an internal simpl library | `internal-libraries-awareness` |
+| Reading any web page or feed: scraping, crawling, fetching a URL, following an RSS or news feed. Never write a page reader or call a paid page-reading service in another repo | `simpl_scraping` |
 | Python env, dependencies, running tests | `python-environment` |
 | Calling a model anywhere (production, local test, script, backfill, eval): through simpl_tracker with process + sub-process; production model keys only in production, `dev` keys locally, ask when one is missing | `state-and-persistence` (Observability) + `simpl_tracker` + `doppler` (Model keys) |
 | Creating an agent or changing one's model policy: model targets go on internal routing (*Agent model policies* below) | `simpl_core` (Agent framework) + `simpl_ia` |
