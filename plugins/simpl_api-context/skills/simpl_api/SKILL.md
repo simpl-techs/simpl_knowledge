@@ -303,8 +303,9 @@ on simpl_core `services/strategy/scope_settings.py`, `capacity.py` and `scoring.
   as the planning run computes it: `seats` (each seat's `invitations` and `first_emails` a
   day and what is left of them today), `first_touches`, `people_per_first_plan`,
   `first_plans` a day, `written_today`, `waiting` (open units with no plan yet),
-  `claim_room` (first plans still allowed today) and `refill_room` (units the pool may
-  admit now). Writes nothing.
+  `claim_room` (first plans still allowed today), `refill_room` (units the pool may
+  admit now) and `out_of_searches` (its first plans wait for people searches now, whatever
+  `claim_room` says). Writes nothing.
 - `GET /skill[?customer_id=]` the planner's prediction skill pooled per measure and per
   customer and pattern. No skill gate before emission: the strategy is scored from use.
 
