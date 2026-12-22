@@ -3799,7 +3799,8 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
   rows it writes the same keys and asks nothing new.
 - **The claim's own site** (`resolution.claim_sites.ClaimSites(db, questions, sites,
   fetches).run(now=, run_id=)`): a pending claim with a site and no page has its site
-  read once (the crawl's pages, else a fetched landing page); a page it declares is a
+  read once (the crawl's pages, else its landing page, fetched and read in the same pass),
+  `PER_PASS` (2,000) claims a pass, `SITES_AT_ONCE` together; a page it declares is a
   `FoundKey` on the claim, never a field and never a row, and a real row holding it is a
   pair asked of stage 8. It merges nothing. `preview_claim_sites` counts what the crawl
   alone would find. For the judge it also reads what the site says
