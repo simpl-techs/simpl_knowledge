@@ -10187,6 +10187,13 @@ for the loan's customer for the rest of its life, after the loan ends too.
   `include_colleagues`, a colleague's connection is one at the connection's company or, since
   0.8.599, one with the same lead filed under another company (the same person claimed at a
   sister company): its thread is a colleague's conversation with this lead.
+  A teammate with no connection to the lead is read too, on the threads of their own mailbox
+  with this lead alone: a `colleague_conversations` group whose `ulc_id`, `status_name` and
+  `status_mapping_id` are `None`. Left out: a thread already read with this lead, one only
+  calendars wrote on (`is_meeting_notice`), one its owner works for another customer, one
+  where another outside person wrote and the lead, copied in, never did, and all of them when
+  the lead is a teammate (a user's own address among the email contacts, or a user's LinkedIn
+  profile). Where the lead wrote too, the other outside people's messages are left out.
 - **Team table:** `TeamHandoffService.sync(C)` projects every identity ever lent to C as a
   `hands_off` row (C's rules win, else the latest loan's `handoff_to_user_id`);
   `HandoffSyncResult.unrouted_identity_ids` names those nobody takes calls for (a loan writer
