@@ -7769,9 +7769,10 @@ asked = await requests.submitted(keys)  # internal submits by idempotency key; t
   that could not be used is kept, when the read went on to its next reader.
 - **Test doubles** (`services/osint/testing.py`), shipped with the package (`FakeClock`
   is `simpl_core.testing.FakeClock`, still importable from here):
-  - `OsintRequestsApi`: the API as a `Protocol` (`submit_*`, `read`, `follow`, `heads`,
-    `submitted`, `latest`, `history`, and the watch calls above); type your dependency with it.
-    `OsintRequests` implements it.
+  - `OsintRequestsApi` (`simpl_core.services.osint.requests_api`, which production code
+    imports; the test doubles' module is for tests): the API as a `Protocol` (`submit_*`,
+    `read`, `follow`, `heads`, `submitted`, `latest`, `history`, and the watch calls
+    above); type your dependency with it. `OsintRequests` implements it.
   - `FakeOsintRequests(clock=FakeClock(), retry_after_s=1, pages_due_s=600,
     finish_window_s=120, freshness=timedelta(days=1))`: in memory, for unit tests. The
     same spec models and `RefusalReason` values (a private address and a reused key are
@@ -11474,6 +11475,29 @@ seconds=5.0)` polls an async `check()` until it returns a truthy value and retur
 for work done in the background; `seconds` only bounds the wait (`TimeoutError`). In
 simpl_core's test plugin (and so in simpl_api's tests) the `clock` fixture is a fresh
 `FakeClock`.
+
+**simpl_core's test database and fakes (`simpl_core.testing`), for a repo's tests.** Import
+the names from `simpl_core.testing`, never from simpl_core's `tests/` folder:
+
+- `pytest_plugins = ["simpl_core.testing.pytest_plugin"]` in the top `conftest.py` gives the
+  database fixtures: `db_manager` (emptied before each test), `async_session`,
+  `apply_sql_file` and `own_database` (a copy of the database for one test), `world` (a team,
+  a lead, their hand-offs), and the `shared_database_guard` setting. To add tables of your
+  own, define a session fixture `setup_database(setup_database, db_connection_string)` that
+  applies them with `run_sql_file(db_connection_string, path)`.
+- `TestPostgresContainer` is a throwaway Postgres of a test's own.
+- Rows: `ALICE`, `BOB`, `CARLA`, `LEAD`, `ready_booking`, `insert_row`, `read_row`
+  (coordination); `identity_loan_world`, or its names (`IDENTITY`, `BORROWER`, `company`,
+  `lead`, `connect`), for a sales identity lent to a customer.
+- Fakes: `AttioWorld`, `FakeKms`, and the `greenmail` and `mail_server` fixtures (import them
+  into the test module).
+- The SQL is not in the installed package: `TEST_SCHEMA_SQL` and `MIGRATIONS_DIR` are paths in
+  simpl_core's repository. Put the `src` of a simpl_core checkout first on `sys.path` before
+  the first `simpl_core` import, as simpl_api's `tests/conftest.py` does; on CI
+  `core-checkout: true` puts one beside the repository, at the locked commit.
+- The test libraries it imports (`pytest`, `pytest-asyncio`, `testcontainers`) are simpl_core's
+  optional extra `testing`. It includes the `agent-framework` dependencies because the plugin
+  restores framework registries after every test. Install `testing` in the test group only. Production code never imports `simpl_core.testing`.
 
 **Tied rows in tests (`simpl_core.testing`), for every repo.** Postgres returns rows with
 equal sort values in any order, so a test that expects one is flaky. Inside
