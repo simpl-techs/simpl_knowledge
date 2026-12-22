@@ -12,10 +12,10 @@ function writeSkill(temp, library, body) {
   fs.mkdirSync(path.join(temp, library, '.agent'), { recursive: true });
   fs.writeFileSync(path.join(temp, library, '.agent/SKILL.md'), `---\nname: ${library}\ndescription: Example integration fixture for library sync testing.\n---\n${body}\n`);
 }
-function execute(temp, library, { marketplace = path.join(temp, 'marketplace'), labels = [], publish = false } = {}) {
+function execute(temp, library, { marketplace = path.join(temp, 'marketplace'), labels = [], publish = false, ref = 'refs/heads/main' } = {}) {
   const code = `import importlib.util, os, sys\nfrom unittest.mock import patch\nspec = importlib.util.spec_from_file_location('library_sync', sys.argv[1])\nmodule = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\nlabels = __import__('json').loads(sys.argv[2])\nsys.argv = [sys.argv[1]] + sys.argv[3:]\nwith patch.dict(os.environ, {'GITHUB_TOKEN': 'fixture-only'}), patch.object(module, '_get_json', return_value=[{'labels': [{'name': label} for label in labels]}]):\n    module.main()\n`;
   const args = ['--library-root', path.join(temp, library), '--marketplace-root', marketplace, '--repo-name', library, '--full-repo', `example-org/${library}`, '--sha', '0'.repeat(40)];
-  return spawnSync('python3', ['-c', code, script, JSON.stringify(labels), ...args, ...(publish ? [] : ['--no-publish'])], { encoding: 'utf8', timeout: 60000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  return spawnSync('python3', ['-c', code, script, JSON.stringify(labels), ...args, ...(publish ? [] : ['--no-publish'])], { encoding: 'utf8', timeout: 60000, env: { ...process.env, GITHUB_REF: ref, PYTHONDONTWRITEBYTECODE: '1' } });
 }
 // A bare origin whose main is this repo's HEAD, plus a clean clone of it (what the library workflow checks out).
 function originWithCheckout(temp) {
@@ -101,6 +101,24 @@ describe('library sync releases', () => {
       assert.equal(originVersion(origin, '.claude-plugin/marketplace.json', 'simpl-standards'), standards);
       assert.equal(originVersion(origin, '.claude-plugin/marketplace.json', 'rival-library-context'), '0.1.0');
       assert.equal(originVersion(origin, '.claude-plugin/marketplace.json', 'example-library-context'), '0.1.0');
+    } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it('publishes nothing when the run starts from another branch than main', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'simpl-library-sync-'));
+    try {
+      // Arrange.
+      const { origin } = originWithCheckout(temp);
+      writeSkill(temp, 'example-library', 'Text of an unmerged branch.');
+      const before = git('--git-dir', origin, 'rev-parse', 'main');
+
+      // Act.
+      const result = execute(temp, 'example-library', { publish: true, ref: 'refs/heads/feature/example' });
+
+      // Assert.
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /only refs\/heads\/main publishes; nothing published/);
+      assert.equal(git('--git-dir', origin, 'rev-parse', 'main'), before);
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   });
 
