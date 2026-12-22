@@ -5338,10 +5338,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   by the check its admission refuses an `extension_offline` search with
   (`extension_proxy.research_seat_online` under the active runtime config's
   `presence_stale_seconds`);
-  then one with `SEARCHES_PER_FIRST_PLAN` searches left, so a search is not cut short;
-  then the one whose `company_people_api` / `company_people` / `company_people_search`
-  pacing slot frees up soonest; then the one running the fewest searches; seats still equal
-  in an order the unit sets, so turns at once spread over the seats) through
+  then one within its limit of the day; then one with `SEARCHES_PER_FIRST_PLAN` searches
+  left, so a search is not cut short; then one whose `company_people_api` /
+  `company_people` / `company_people_search` pacing slot frees up within 30 seconds; then
+  **the one that made the fewest searches today**, those it is running counted, so the day's
+  searches are balanced over the seats; then the one free soonest, then an order the unit
+  sets) through
   `people_searches.search_now`, and returns the people with new refs
   (`TurnRefs.add_person`), their title and the plays legal for them now; the answer plans on
   them in the same attempt. No queue and no job: before planning, a turn with a searcher runs
@@ -6268,7 +6270,7 @@ caller gets `LinkedInOperationError` (not retryable) with the limit's `code`:
 | Limit | Operations | A day | `code` |
 |---|---|---|---|
 | `PROFILE_VIEWS` | `profile_positions` | `view_daily_limit` | `seat_views_spent` (`SEAT_VIEWS_SPENT`) |
-| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (100) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
+| `PEOPLE_SEARCHES` | `company_people_search`, `company_people_api`, `company_people`, `people_search` | `PEOPLE_SEARCHES_PER_DAY` (300) | `seat_searches_spent` (`SEAT_SEARCHES_SPENT`) |
 | `REACTIONS`, `COMMENTS`, `REPOSTS` | `post_reaction`, `post_comment`, `post_repost` | `reaction_`, `comment_`, `repost_daily_limit` | `seat_reactions_spent`, `seat_comments_spent`, `seat_reposts_spent` |
 
 `spent_today(session, user_id, limit, now=)` returns `SeatSpend(limit, spent)` (`.left`):
@@ -6276,8 +6278,8 @@ every source's requests of the kind today, whatever came of them. To spend one o
 `admit_request`, hold `lock_daily_limit(session, user_id, limit)` (a transaction advisory
 lock) from the count to the commit. A new LinkedIn operation that needs a limit joins
 `DAILY_LIMIT_OF` through its `DailyLimit`. Research's people searches are written in SQL,
-which holds the same 100 (`extension_proxy.research_search_seat_refusal`, migration
-`20261222150100`) before the policy's own smaller number.
+which holds the same 300 (`extension_proxy.research_search_seat_refusal`, migration
+`20261222170000`) before the policy's own smaller number.
 **A search refused for the day says nothing about the company**
 (`search_batches.connection_lost` is true for it): `ProfileReads.search_seat` leaves out the
 seats with none left (`people_searches_made`), so another seat of the customer searches.
