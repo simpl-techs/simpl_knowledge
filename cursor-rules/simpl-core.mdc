@@ -3717,7 +3717,9 @@ decision, case = await cases.decide(held[m.mention_id], answer, stage=resolution
 ### The product's claims (entity resolution, build item 11)
 
 - **Pending claims are cases** (`resolution.claims`): `PendingClaims.read` turns the pending
-  rows of `sales.unresolved_company_claim` (least recently read first, stamped) and
+  rows of `sales.unresolved_company_claim` (stamped; in order: new claims but map listings,
+  claims within their first `FIRST_VISITS` visits, new map listings, the rest, which keeps one
+  claim in `REST_SHARE`; each least recently read first) and
   `sales.unresolved_lead_claim` (never stamped: the ladder's untried first, then its
   oldest tries, `least_recently_er_tried`), `CLAIMS_PER_PASS` of each, into mentions of their ledger `source`, the consumer
   (`inbound`, `crm_blocklist`, `conversation_processor`...), named by the claim's own name
