@@ -509,13 +509,13 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
     moves no switch;
   - `gcp_er_confirm_flow` (daily at 03:10 UTC): weak links confirmed or ended by a key
     that arrived by itself, then the links compacted. No model;
-  - `gcp_er_location_lane_flow` (hourly at :10 UTC from 07:10 to 22:10, 1 vCPU / 2 GiB;
-    schedule off until location resolution starts, ENG-1562): simpl_core's location lane
-    pass after pass for at most 35 minutes, only from 07:00 to 23:00:
+  - `gcp_er_location_lane_flow` (hourly at :10 UTC from 07:10 to 22:10, 1 vCPU / 2 GiB,
+    ENG-1562): simpl_core's location lane pass after pass for at most 35 minutes, only
+    from 07:00 to 23:00:
     `geo.location_mentions` asked to the scraping fleet, their answers placed in
     `geo.locations`. `gcp_er_recheck_flow` folds the links it stages, and posts to
     #data-lake when `location.ask` is on and the lane has not run for two daytime hours;
-    what must hold before it is switched on is in `prefect.yaml`;
+    what it needs to run is in `prefect.yaml`;
   - started by hand: `gcp_er_claims_dry_run_flow`, `gcp_er_documents_dry_run_flow`,
     `gcp_er_places_dry_run_flow` and `gcp_er_reading_replay_flow` (what the claims,
     unlinked articles read again, unexamined Google Maps listings and the site readings
