@@ -6236,7 +6236,10 @@ out fails as `outcome_unknown`, never retried.
 (`repositories.extension_proxy.seat_daily_limits`): a `DailyLimit` is one kind of LinkedIn
 request a seat makes a limited number of a UTC day, and
 `ExtensionProxyRequestRepository.admit_request` (behind every `DatabaseLinkedInOperations`
-call) refuses one past it, nothing written, so a new caller needs no check of its own. The
+call) refuses one past it, nothing written, so a new caller needs no check of its own. **The
+limits hold bulk work.** A request a person is behind sets `OperationContext.one_off` (a
+reply, an accepted invitation, a named colleague): it is written past the limit and counts
+in it. Leave it off for anything planned, queued or run for many. The refused
 caller gets `LinkedInOperationError` (not retryable) with the limit's `code`:
 
 | Limit | Operations | A day | `code` |
@@ -6260,9 +6263,13 @@ First plans wait, unclaimed and not overdue, as with a spent first-plan budget
 `SEARCHES_PER_FIRST_PLAN` (5) searches left for each first plan already claimed and one more,
 and, once a seat ran out, until one with searches left is online (at most to the end of the
 next UTC day). `FirstPlanBudget.out_of_searches` says it of a customer: its due first plans
-are then not overdue, whatever `claim_room` says. Re-plans, replies and acceptances never wait. A referral's colleague search
-(`LinkedInProfileSearcher`) refused for the day is due again every 15 minutes, not counted as
-a failure.
+are then not overdue, whatever `claim_room` says. A turn woken by a reply, an acceptance or a
+referral (`PlanningDossier.one_off`, `URGENT_REASONS`) searches past the limit
+(`search_seat(one_off=True)`), as a referral's colleague search does
+(`LinkedInProfileSearcher`). Any other re-plan never waits and never passes it: with no seat
+left its search tool answers `no_seat` and says to plan on the people listed, or, when none
+can be approached, to rest the company for a day (a next review is never sooner than the
+scope's review window, `PlanWriter`).
 
 **One count of a seat's profile views** (`repositories.extension_proxy.seat_daily_limits`, extension plan
 X8, Q17 (a); the review of simpl_core#549, I1): every profile a seller's extension opens is a
