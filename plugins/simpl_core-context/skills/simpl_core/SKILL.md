@@ -5225,11 +5225,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   its deadline, or with `no_profile_read` when the person research ends with none; a
   queued profile link of a person read since it was queued is never submitted and ends
   unavailable (`already_read`). The other way round, `ProfileReads.landed_read(lead_id,
-  now=)` gives the newest profile link of the person that landed within 14 days (any
-  customer's) with the positions its read saw (`osint.reads.positions_read`: the ids in the
-  read's own ready `profile_read` event, the rows it wrote and those already there, never
-  the lead's other stored rows), for outreach's employment check to take instead of a
-  view: one view or read of a person, whichever comes first. How
+  now=)` gives the newest profile read of the person that landed within 14 days (any
+  customer's, whoever asked) with the positions it saw (`osint.reads.positions_read`: the
+  ids in the read's own ready `profile_read` event, the rows it wrote and those already
+  there, never the lead's other stored rows) and the roles the page showed as current, for
+  outreach's employment check to take before it asks for a read: a person is read once,
+  whichever comes first. How
   many profiles a seat reads a day, and when the read falls back from the seat to the
   provider, is the research API's (`profile_read_linkedin`'s readers). Caps: `services.strategy.read_caps.READ_CAPS`.
 - **Who moves on LinkedIn, and how the planner picks a seller** (ENG-1363): a plan's
@@ -6043,13 +6044,25 @@ raises `LinkedInOperationError(code=SEAT_VIEWS_SPENT)` (`"seat_views_spent"`, no
 retryable), nothing written; research's admission refuses it inside its function. Both hold
 `lock_seat_views(session, user_id)` (a transaction advisory lock) from the count to the
 commit, as the light-move executor does for its claim, which counts once, as its request.
-**A caller that needs the person's positions, not the view, reads them without the seat
-then:** `services.strategy.public_profile_reads.PublicProfileReads(db.session_scope,
-OsintRequests(...)).read(lead_id, user_id=, source_type=, idempotency_key=)` submits a
-research profile read that names no seat (its provider reads the public page; the person
-sees no view), waits up to 90 s and returns a `LandedRead`, or `None` when it was refused or
-not answered. The active `profile_read_linkedin` policy must list the `source_type`: one it
-does not list is refused every time, with an alert. A light
+**A caller that needs to know where the person works, not the view, never opens the profile
+itself: it asks the research API.** `services.strategy.profile_read_requests.
+ProfileReadRequests(db.session_scope, OsintRequests(...)).read(lead_id, user_id=,
+source_type=, idempotency_key=, seat_user_id=)` submits a research profile read, waits up to
+90 s and returns a `LandedRead`, or `None` when it was refused or not answered. With
+`seat_user_id` the profile is opened through that seller's account while the seat may and
+research's share of its views lasts, else the public page is read (the person sees no view);
+without it, the public page. A read less than a day old (the policy's `reuse_max_age_s`) is
+returned as it is, a public one too when a seller is named. The planner counts the read as
+its own (`ProfileReads.states`). The active `profile_read_linkedin` policy must list the
+`source_type`: one it does not list is refused every time, with an alert.
+`ProfileReads(session).landed_read(lead_id, now=)` is the person's newest read of the last 14
+days, whoever asked: take it before asking. A `LandedRead` has `positions` (the stored roles
+the page listed, held or ended, with the dates stored now; only those at a company with a
+LinkedIn page), `current_roles` (what the page showed as current, companies with no LinkedIn
+page included; `None` about a day after the read, when research clears them) and `viewed_by`
+(the seller whose account opened the profile, so the read lists every role; `None` for the
+public page, which leaves some out). A role in `positions` whose company is not in
+`current_roles` has ended, whatever its stored `end_date` says. A light
 move wants the view itself: it waits for tomorrow. `seat_of_customer(session,
 user_id, customer_id)`: the user is active and the customer's, or lent to it through an open
 `sales.identity_loan` (admission's seat check). A seat read checks the same rule again, and
