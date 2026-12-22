@@ -5211,9 +5211,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   It claims for `RUN_DEADLINE` (35 min) from its start and ends once nothing is due; a turn
   past `TURN_TIMEOUT` (15 min) is cancelled (`turn_failure.TurnTimedOut`) and its review
   given back. A review given back waits by its failure's kind (`services.strategy.turn_failure`):
-  a transient one (`is_transient`: a timeout, a dropped connection, a model call any of whose
-  attempts a provider did not answer, `call_failure.failed_on_infrastructure`) 1, 2, 4, 8,
-  16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
+  a transient one (`is_transient`: a timeout, a dropped connection, the storage of the pages
+  it reads down or refusing our key (`ObjectStorageError.is_outage` or a 401/403,
+  `row_store.is_storage_outage`), a model call
+  any of whose attempts a provider did not answer, `call_failure.failed_on_infrastructure`)
+  1, 2, 4, 8, 16, then 24 hours, `failed` after `MAX_TRANSIENT_ATTEMPTS` (8) claims, about three days;
   any other 1 hour, `failed` once the review has spent `MAX_ATTEMPTS` (3) claims. The kinds
   are counted apart (migration `20261221100000_strategy_review_transient_failures.sql`): a
   transient failure gives its claim back (`attempts` does not count it, as `defer`) and
@@ -5222,7 +5224,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   again after the same waits counted from its claim, at least `RECLAIM_AFTER` (`claim_due`'s
   `stranded_waits`, `turn_failure.TRANSIENT_WAITS`), until it would be the
   `MAX_TRANSIENT_ATTEMPTS`-th; abandoned then, the review keeps the earlier error after
-  `claim abandoned`. A host on an older simpl_core that resets a failed review zeroes
+  `claim abandoned`. The run raises `PlanningRunFailed` at its end when a company failed,
+  its message naming the first `ERRORS_NAMED` (5) with their error; a failure while it
+  checks the turns waiting for reads (`wake_landed_reads`) is logged
+  (`strategy.wake_landed_reads_failed`) and leaves them waiting. A host on an older simpl_core that resets a failed review zeroes
   `attempts` only, so deploy the planner (simpl-outreach) and simpl_flow together. `give_back(..., transient=, max_attempts=)` takes the failure's kind
   and the count of that kind that fails the review. `strategy_review.last_error`
   (`turn_failure.describe`: for a failed model call its kind and each attempt's provider,
@@ -7921,7 +7926,8 @@ async with S3ObjectStore(config) as store:
 `OBJECT_STORAGE_SECRET_ACCESS_KEY` and optional `OBJECT_STORAGE_ADDRESSING_STYLE`.
 Persist the reference's fields, never a signed URL. A missing object raises
 `ObjectNotFoundError` and a corrupt one `ObjectChecksumMismatchError`; neither comes
-back as empty content. Keys with `.` or `..` segments are rejected.
+back as empty content. `ObjectStorageError.is_outage` says whether the store itself failed
+(5xx, 429, no answer), so the same request may succeed later. Keys with `.` or `..` segments are rejected.
 
 A body too large to hold in memory goes up as a multipart upload. Each part is signed
 with its own SHA-256; the caller hashes the whole body as it goes and passes the digest
@@ -8080,6 +8086,11 @@ await posts.build_index("vector")            # sections of a declared vector or 
   it confirms the lease and writes again after 5 s, 30 s and 120 s
   (`WRITE_RETRY_PAUSES_S`, log `row_store.write_retry`), holding the lease. A lease
   found taken, any other error, or the fourth failure is raised as before.
+- **A read is not retried here.** `is_storage_outage(error)` says whether one failed
+  because the storage behind the tables was down or refused the key, so the caller may
+  read again later; a
+  file the table names and the store does not have is no outage. Lance marks these errors
+  only in their text and raises them as `OSError` or `ValueError`.
 - **No commit or read scans more as the table grows.** A commit finds the stored rows
   of its keys through the key index (key and row_version only, `KEYS_PER_LOOKUP` (10k)
   keys a read) and replaces them in one Lance commit. The lookup's memory still grows
