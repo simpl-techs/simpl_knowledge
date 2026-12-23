@@ -4192,6 +4192,11 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   ("Bay Area, California" -> US-CA), else the company's country, as fallback, so "Greater
   London" keeps London. In a free text, a country written twice
   ("Luxembourg, Luxembourg") is searched, not answered.
+- `RulesResult.no_place`: the text names no place ("Remote", "Global", ".", "Remote, USA":
+  31 words in `location_rules`, or no letter or digit), so there is no query; the lane
+  makes it `not_an_entity`. With a subdivision beside it ("Remote, Oregon") it is a town.
+- "Washington DC" after another part is the town and its district's code: "Washington,
+  Washington DC" is asked as "Washington" in US-DC, a street before it stays.
 - Subdivision names are pycountry's local ones ("Lombardia"), read in each form pycountry
   writes ("Barcelona [Barcelona]", "Madrid, Comunidad de" as "Comunidad de Madrid"): an
   English name ("Milan, Lombardy") is not read. Nominatim is asked with the clean name.
