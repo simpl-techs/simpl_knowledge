@@ -6019,12 +6019,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
       customer's walk never queues on its own (reason `strategy_switch_old_walk_straggler`).
       A follow-up the old walk queued in that window stays, and so does a row waiting for the
       seller or approved by a person. Returns the rows cancelled; refuses a customer that is not live.
-    - `sales.restore_old_walk_queue(customer)`, after `switch_customer_back`: puts the rows
-      the two cancelled back in their status before. A row the `journey_log` triggers refuse
-      (an old shape) stays cancelled with a warning naming it. Returns the rows put back;
-      refuses a customer that is live.
     - `sales.switch_customer_back(customer)` removes both pins and puts the active scope
-      back in shadow; the emitter withdraws the live directives on its next run.
+      back in shadow; the emitter withdraws the live directives on its next run. The rows
+      the two above cancelled stay cancelled (migration `20261223120000` dropped the function
+      that put them back).
     - `sales.start_new_customer_on_strategy(customer, by)` (migration `20261214210000`):
       switches a new customer to the `outreach_root` and `voice_profile_root` versions most
       other customers are pinned to (on a tie, the one pinned last), and returns true. The
