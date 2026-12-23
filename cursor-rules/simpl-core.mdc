@@ -4199,8 +4199,15 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   five results. Equal contexts give one URL.
 - `location_answers`: results are kept by their kind (`addresstype`, Nominatim's address
   labels), not their rank, so New York (rank 10) and Berlin (8) stay towns and Bath
-  County goes (`town_results`). `link_from_answer` gives the first town of a town search,
-  the first result of another search when it is a town or an area, else the fallback.
+  County goes (`town_results`). A German city that is its own district and answers as a
+  `county` (Würzburg: `de:place=city` in its extra tags) is read as a city.
+  `link_from_answer` gives the first town of a town search, the first result of another
+  search when it is a town or an area, else the fallback. A town search gives an area in
+  two cases: no result is a town and an area bears the name ("Essex", "California";
+  "Orange" in the US, with no town, is `several` counties), or the first result is an area
+  whose own name it is, every town lies outside it and it leads them by `DOMINANCE`
+  ("Wyoming" in the US is the state, not Wyoming, Michigan; "Upton" stays `several` towns,
+  not Upton County, Texas). Areas of one name in several states are `several` in both.
   Wherever a town is picked (`link_from_answer`, `link_from_region_answer`,
   `link_from_town_search`), another town bearing the searched name under a different
   subdivision makes the link `several`, at the deepest ISO level the namesakes share
