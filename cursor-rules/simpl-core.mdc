@@ -4337,7 +4337,9 @@ batch = await rebuild_ancestors(db, links, after=last_id, limit=500, at=today)
   first from its own answer; with none (a council area, same-name cities, a city-state
   whose search returns its boroughs) it lies in its own deepest level. No city is made from
   an address name. An area or a code is its seeded level, which takes the answer's ids
-  and never its name: saved filters compare level names. They are ISO's from the seed,
+  and never its name: saved filters compare level names. An area whose tags give no code
+  (one of the two OpenStreetMap objects of Essex) is the level of its name, when ISO puts
+  that level right under the deepest one its address names. The names are ISO's from the seed,
   then the English ones simpl_api's one-time migration
   `20261222115000_geo_english_level_names` writes by ISO code. The answer's name is one of
   the level's `names` links.
