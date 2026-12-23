@@ -4182,7 +4182,9 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   also after a smaller place of that name or a city of another. A subdivision known beside
   it ("Italia, Lombardia", or the source's parent) is the fallback instead. A UK nation
   alone in a town field of a UK company ("Scotland") is read the same way, with its own
-  code (GB-SCT) as fallback. A region's name alone ("Lombardia"), another country's name
+  code (GB-SCT) as fallback, and so is a UK county the town search misses ("Cheshire",
+  "Middlesex", 18 names in `location_rules`), with its own code when ISO holds one
+  (Cumbria), else its nation. A region's name alone ("Lombardia"), another country's name
   alone, and a country's name alone for a company with none get no such fallback in a town
   field. An area named around a town ("San Francisco Bay Area", "Greater Boston",
   "Detroit Metro Area": grammar, no list) keeps its search, with the parent it names
