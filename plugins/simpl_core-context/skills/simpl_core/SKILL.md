@@ -5261,6 +5261,33 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `SET_ASIDE_ANSWER`: the caller walks as now, so a
   conversation the person opened gets its answer, its follow-ups and the callback they
   asked for. A unit already open stays open.
+- **An ICP the customer switched off (`sales.icp.is_active` false) pauses its companies**
+  (`repositories.strategy.pool.SWITCHED_OFF_ICPS`, `PAUSED_UNITS`): SimpL starts nothing for
+  it, still answers who wrote, and goes on once it is on again. No migration, nothing to
+  call: every read below looks at the switch as it is now.
+  - *Reviews wait*, unclaimed, unless a person's message is behind them (a `reply`, or the
+    first re-plan of an answer that did not go out, within 72 h): `review.waits_for_icp`. An
+    accepted invitation, a referral, a booked call and a timer wait too. A turn that had
+    claimed the review gives it back (`TurnOutcome.ICP_OFF`), and a research date is put off.
+  - *Only an answer goes out*: nobody writes to anyone but the people who wrote in the last
+    72 h (`ANSWER_WAITS_FOR`), each through the seller they wrote to
+    (`CompanyReads.unit_writers`), which is also simpl-outreach's check before a send. A
+    follow-up to someone who wrote before that waits for the ICP. The turn that answers them
+    can neither close nor rest the company, and leaves its review due. It answers on what is
+    stored: no profile read, people search or research is asked for, and no tool is offered.
+  - *A form filled in, a card a seller answered, a stage moved, a meeting*: `admit_trigger`
+    keeps the envelope and answers `taken` false, so the walk answers, as at a company the
+    customer set aside.
+  - *What was going on ends*: the emitter ends the branches nobody may write
+    (`ReconcileResult.paused`) and withdraws their directives, which cancels what they had
+    queued: messages, invitations and drafts waiting for approval, one a seller had already
+    approved included. The unit stays open. Switched on again, the planner plans it anew.
+  - *No company enters for it*: `PoolEntryService.admit` answers `AdmitStatus.ICP_OFF`
+    (`already_in_pool` for a unit still open), the refill's reads skip it, and
+    `hand_over_connection` answers any wake as at a company the customer set aside, but a
+    person who engaged more than 72 h ago no longer counts as engaged.
+  - *Another ICP's unit at the same company takes the people* the paused one is not in a
+    conversation with (`PersonHolds.at_company`).
 - **First-plan budget and refill** (`services.strategy.capacity`, `pool_entry.refill`):
   - *Seats*: the customer's identities the planner may use (`CompanyReads.identities_of`,
     then `senders`), active, not on vacation (`sales.user_on_vacation`) and not held
@@ -5342,7 +5369,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
 - **One person, one plan, one seller at a time** (`services.strategy.person_holds`): each
   person is held by one unit of the customer: the one with a live committed branch on
   them, else a live directive, else (free) the unit of the ICP of the customer's newest
-  connection to them at the company, else the company's oldest unit. Other plans read
+  connection to them at the company, else the company's oldest unit (a unit of a
+  switched-off ICP holds a free person only where no other is open). Other plans read
   them as `PersonView.held_by_other_plan` and the plan check refuses them
   (`person_held_elsewhere`); the database keeps one live committed branch and one live
   directive per customer and person (`plan_branch_one_live_per_person`,
@@ -5354,7 +5382,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   naming the newest failed reviews, `jobs.ALERT_FAILED_LISTED` (4, what simpl_tracker posts
   uncut), each with its counts of both kinds and 120 characters of its `last_error`
   (`jobs.failed_review_line`); a
-  first plan the customer's spent first-plan budget holds back is not overdue) and
+  first plan the customer's spent first-plan budget holds back is not overdue, nor a review
+  that waits for its ICP to be on again) and
   `rank_proposals` (the proposal queue's ranks, below). Run by hand, not scheduled:
   `backfill_touched(db, customer_id=, limit=, now=)`, once per customer when its strategy is
   switched on, in slices. Up to `limit` of the customer's units whose connections had a touch
@@ -5585,7 +5614,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   it there (a reply event on its connection to a named person, claimed or handed back, or
   a message of theirs in the thread; its own invitation, accepted or not, and its
   unanswered messages keep nobody since 2026-12-22; `PlanContext.writes_only_to`,
-  refused otherwise with `identity_not_available`). A unit with no ICP keeps every writer.
+  refused otherwise with `identity_not_available`). A unit with no ICP keeps every writer;
+  while the unit's ICP is switched off nobody is on it, and only who wrote in the last 72 h is
+  written to.
   Since 2026-12-23 what one not assigned to the ICP writes to them waits for a person's
   approval, and what it had queued to anybody else is cancelled as it is claimed
   (`trg_journey_log_off_icp_sends_wait`).
