@@ -4207,6 +4207,7 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   its fallback, below). A country after the text is dropped, gives the country a company
   lacks, or, when it is another one, is the country searched; another one that is also a
   subdivision elsewhere ("Atlanta, Georgia") stays in the text with no country filter. A
+  Canadian province after a town of a US company ("Vancouver, BC") makes Canada the country. A
   subdivision named after the text ("Palmdale, California", "Palmdale, CA", "Edinburgh,
   Scotland") or a code the cleaner would strip ("Ospitaletto (BS)", "Pozzuoli, NA")
   becomes the parent and the rest goes on; a town field that is only a subdivision name
@@ -4235,7 +4236,9 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   field. An area named around a town ("San Francisco Bay Area", "Greater Boston",
   "Detroit Metro Area": grammar, no list) keeps its search, with the parent it names
   ("Bay Area, California" -> US-CA), else the company's country, as fallback, so "Greater
-  London" keeps London. A town field that is only "Tampa Bay", "Silicon Valley" or "…
+  London" keeps London. A direction before a subdivision's name ("Southern California",
+  "Upstate New York") is such an area too, with that subdivision as fallback; its own name
+  ("West Virginia") is not. A town field that is only "Tampa Bay", "Silicon Valley" or "…
   Metroplex" is read so too, not an address in "Moreno Valley". In a free text, a country written twice
   ("Luxembourg, Luxembourg") is searched, not answered.
 - `RulesResult.no_place`: the text names no place ("Remote", "Global", ".", "Remote, USA":
@@ -4287,7 +4290,12 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   name (`old_name`, in any language, without years): "Aurangabad" stays Chhatrapati
   Sambhajinagar. With none, or when the first town leads the first of them by
   `NICKNAME_MARGIN` (0.30) or more ("Baroda" stays Vadodara, whose `alt_name` it is), every
-  town bearing the text counts. `link_from_country_answer` makes no such difference: a
+  town bearing the text counts. In `link_from_answer` a much bigger town of the same main
+  name in the same subdivision wins over the first (a town boundary, `place_rank` 16, with 3
+  times its people, or with any known number when the first is a bare place node): Bel Air,
+  Maryland is the one in Harford County. A first town that shares only some words of the text
+  ("København Ø": København Huse; both have a word the other lacks, short forms and postcodes
+  aside) is no match, so the next simpler text is searched. `link_from_country_answer` makes no such difference: a
   capital may bear its country's name only so. Namesakes in two countries give a `several`
   link with no code. A region name counts only namesakes inside the region;
   the second search after a street counts only towns no ISO code of the street contradicts
@@ -4468,6 +4476,8 @@ run.line()  # copied, night_copy_done, seed_links, picked, states, resolved by s
   `states` in the run line counts them. Turn it on before `.ask`: a mention asked with no
   state is not asked again for one. A US state's own name ("Delaware") takes none, nor a
   region pick (below): LinkedIn offers a namesake town to a company that typed its state.
+  Nor does San Juan ("San Juan, Texas" is how LinkedIn writes the one in Puerto Rico), nor
+  an area whose text names its state ("Southern California").
   When no search with that state finds a town, the mention is read again without it, the
   plain search first (behind `.second_search`): if that answers, `parent_code` is cleared
   and `trace` keeps `dropped_state`, so no later pass gives it again; if it finds nothing
@@ -4511,16 +4521,24 @@ run.line()  # copied, night_copy_done, seed_links, picked, states, resolved by s
   its rank (the fleet seeds an unranked asked mention as new), a known answer's second
   search included. The lane's own copies are new mentions.
 - A copied mention left `several` by its first search ("Exampleton" in Italy) takes the
-  town of the answer in the region its companies' headquarters agree on, in any country
+  town its old `geolocation.locations` row confirms (`services/geo/old_place.py`, which says
+  when to delete it): the old place's `display_name` must hold the town with every level the
+  answer gives it, after a street or building the old text (`raw_text`) wrote. The verdict is
+  `is`, and `trace` says `picked_by: old_row` and the `old_place`. A clear first town gives
+  way too, when the old row confirms another town of the answer more than 10 km away. An old
+  text that is only the town is no evidence, and a mention with no `raw_text` (a new one)
+  reads no old row. One read by primary key for each mention whose answer holds two towns of
+  its name.
+- When the old row picks none, a mention still `several` takes the town of the answer in the
+  region its companies' headquarters agree on, in any country
   (`town_in_headquarters_region`, behind `.headquarters`); `trace` says `picked_by:
-  headquarters` and the `region`. One read of its companies, and no new search.
-- When they pick none, it takes the town its old `geolocation.locations` row confirms
-  (`services/geo/old_place.py`, which says when to delete it): the old place's
-  `display_name` must hold the town with every level the answer gives it, after a street
-  or building the old text (`raw_text`) wrote. The verdict is `is`, and `trace` says
-  `picked_by: old_row` and the `old_place`. An old text that is only the town is no
-  evidence, and a mention with no `raw_text` (a new one) reads no old row. One read by
-  primary key for each such mention.
+  headquarters` and the `region`. One read of its companies, and no new search. A clear
+  first town never gives way to the region alone.
+- A clear first town whose region the headquarters contradict (`region_elsewhere`, whatever
+  their town) and whose old place lies more than 10 km away gives way to the one town of the
+  answer at that old place and in that region; with none, a hamlet, isolated dwelling or
+  neighbourhood becomes `several`, linked to the country, and a bigger town stays. Same
+  switch, same `trace`, no new search.
 - The answers read (`location.answers`): the asked mentions whose search has an answer
   that counts, at most a batch, in `query_url, id` order, each looking its own answer up
   by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
