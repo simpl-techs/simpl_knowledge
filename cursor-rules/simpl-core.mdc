@@ -10219,7 +10219,10 @@ for the loan's customer for the rest of its life, after the loan ends too.
   profile). Where the lead wrote too, the other outside people's messages are left out. A
   message already read with this lead is left out by its provider id: two users on one
   LinkedIn account each store the account's conversations (`viewer_user_id`'s own copy stays:
-  it is the one they may read).
+  it is the one they may read). With `own_messages_once=True` (a walk) a connected
+  colleague's copies of the connection's own messages are left out too, and a colleague who
+  holds nothing else is a group with `conversations == []` and `total_count == 0`, with their
+  stage and hand-offs.
 - **Team table:** `TeamHandoffService.sync(C)` projects every identity ever lent to C as a
   `hands_off` row (C's rules win, else the latest loan's `handoff_to_user_id`);
   `HandoffSyncResult.unrouted_identity_ids` names those nobody takes calls for (a loan writer
