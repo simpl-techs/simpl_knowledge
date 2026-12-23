@@ -528,6 +528,12 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   it on `sales.article.company_mention` and links it as before; an article left unlinked
   with a company read is due in entity resolution's document lane, which reads it from
   the article.
+- The article bot's summary and cleaned text come from the agent `article_summary` of the
+  same ledger (seed 252, version 2; `pipelines/article_analyzer/summary.py`), whatever
+  `use_agent_framework` says: GPT-6 Luna, then DeepSeek V4.1 Flash on DeepSeek, then 1214
+  on OpenRouter. The bot stops at its start on a version without that agent, so apply 252
+  before deploying. When no model answers, the article keeps its text as fetched and its
+  opening words as the summary.
 - `gcp_er_name_replay_flow` (no schedule, started by hand, 4 vCPU / 16 GiB) measures
   entity resolution's name stages: checked examples from posts a Graphia variant read that
   tag a company (simpl_core `graphia.tag_examples`, row-store dataset
