@@ -371,27 +371,53 @@ Both are greater than 0; an `lm_model` row's targets refuse them.
 
 ```yaml
 model:
-  name: deepseek/deepseek-v4.1-flash
+  name: deepseek/deepseek-v4.1-flash-1214
   provider: openrouter
   attempt_timeout_seconds: 90    # this target's, and each fallback's that sets none
   max_output_tokens: 16000       # the same
   fallbacks:
-    - name: deepseek-v4-pro
+    - name: deepseek-flash
       provider: deepseek
       attempt_timeout_seconds: 240
 ```
 
-**Internal routing picks the OpenRouter upstream.** A target with `routing: internal`
-(OpenRouter chat or decision targets only) is sent one pinned upstream at a time, chosen by simpl_ia
-from the routing table: every endpoint of the model that passes the target's own
+**Internal routing picks the OpenRouter upstream.** An OpenRouter chat or decision target
+is on `routing: internal` unless it says otherwise: it is sent one pinned upstream at a
+time, chosen by simpl_ia from the routing table: every endpoint of the model that passes the target's own
 `provider_routing` filters (`zdr`, `quantizations`, `only`, `ignore`), ranked by the
 estimated cost of one of the agent's calls (the endpoint's price × the agent's token mix,
 3 input tokens per output token when it has none; an open `order` keeps its upstreams
 first, ranked among themselves). Every failed attempt on a model, on any of its upstreams
 and across the whole run, spends its budget (`max_invalid_responses`, else the policy's, else `retries + 1`, 4 by default); an
 upstream that failed is not tried again in the run. An upstream that keeps timing out is
-skipped on its own while the others keep serving the model. `routing` unset (or `gateway`) sends
-`provider_routing` as written. `timeout_skip` sets, per target, the process's own skip
+skipped on its own while the others keep serving the model. `routing: gateway` sends
+`provider_routing` as written and lets OpenRouter pick, and so does an unset `routing`
+under a `provider_routing.sort` other than `price`, which internal routing refuses. Only a
+policy run by the agent framework gets this default: a `ModelTarget` or `ModelPolicy` a
+host builds in code sets `routing="internal"` itself.
+
+**When DeepSeek's own API fails, the chain goes straight to the next target the policy
+names.** To ask the same model elsewhere first, name `deepseek/deepseek-v4.1-flash-1214` on
+`provider: openrouter` right behind `deepseek-flash`, with
+`provider_routing: {zdr: true, sort: price, require_parameters: true, quantizations: [fp8, fp16, bf16, fp32, unknown]}`.
+Being on internal routing, it tries another provider after each failed one, as many as its
+`max_invalid_responses` allows (4 when neither it nor the policy sets one) and for at most
+two attempt deadlines, before the next target.
+
+**A model called on OpenAI's own API is asked once more on OpenRouter.** When a target on
+`provider: openai` fails, the chain tries the same model on OpenRouter, once, before the
+next target the policy names. It is the default of every `llm_agent` policy the framework
+runs and needs no new version. The step is on internal routing, with the target's own
+reasoning, deadline and output cap, and goes to OpenAI's own zero-data-retention endpoints
+only. A target gets none when the policy already names the model on OpenRouter, when the
+packaged model catalog does not offer it there, or when its `extra_body` sets a field other
+than `max_tokens`. The attempt trail and `fallback_index` count the step, so the policy's
+first fallback stands at 2, not 1, behind an OpenAI primary. `openrouter_fallback: false` on
+the policy turns it off. A host with no OpenRouter key runs the policy as written, with a
+warning. Code that builds a client from a policy itself, with no agent definition, calls
+`policy_client(policy, bindings, agent_id=...)` (`simpl_core.agent_framework`).
+
+`timeout_skip` sets, per target, the process's own skip
 (`threshold`, `window_seconds`, `cooldown_seconds`); each unset field takes the primary's,
 then the host's `AI_TIMEOUT_SKIP_*` variables, then simpl_ia's defaults (5 timeouts in
 300 s, a 300 s wait; `threshold: 0` is off). `health` sets, per target, the values the
@@ -461,6 +487,13 @@ model on a provider the primary's `zdr_exempt_providers` names;
 provider `zdr`, so a direct provider can follow a `require_zdr` primary only when the
 primary exempts it; stored versions are not re-checked.
 
+A new version names a DeepSeek model only as `deepseek-flash` on `provider: deepseek`,
+`deepseek/deepseek-v4.1-flash-1214` on `provider: openrouter`, or the canonical
+`deepseek-v4.1-flash`: the names the packaged `model_catalog.yaml` offers. Any other
+(`deepseek-chat`, `deepseek-v4-pro`, the undated slug, another snapshot), in a primary, a
+fallback or a model variant, raises `UnlistedDeepSeekModelError` from `insert_version` and
+`af_config_migrate`. Stored versions keep running.
+
 ```yaml
 model:
   name: deepseek-v4.1-flash
@@ -498,16 +531,16 @@ model:
 `simpl_core.agent_framework.authoring`), versioned and activated like any other key but
 never projected: processes read the active version's content whole. Every offer of a
 model names the same snapshot: where a provider's name is an alias (DeepSeek's
-`deepseek-flash` serves DeepSeek-V4.1-Flash-1017), the other providers' offers name that
-snapshot's own id (`deepseek/deepseek-v4.1-flash-1017` on OpenRouter), not a name that
+`deepseek-flash` serves DeepSeek-V4.1-Flash-1214), the other providers' offers name that
+snapshot's own id (`deepseek/deepseek-v4.1-flash-1214` on OpenRouter), not a name that
 serves an older one. Its document (`ModelCatalogDocument`, `parse_model_catalog(content)`):
 
 ```yaml
 models:
   deepseek-v4.1-flash:
-    offers: {deepseek: deepseek-flash, openrouter: deepseek/deepseek-v4.1-flash-1017, cheaper_inference: ""}
+    offers: {deepseek: deepseek-flash, openrouter: deepseek/deepseek-v4.1-flash-1214, cheaper_inference: ""}
     budgets: {attempt_timeout_seconds: 60, max_output_tokens: 8000, max_invalid_responses: 3}
-    zdr: {deepseek: true}
+    zdr: {deepseek: false}
 quantization:
   ladder: [[bf16, fp16, fp32], [fp8, mxfp8], [int8], [fp6], [nvfp4, mxfp4, fp4], [int4]]
   default_min: fp4
@@ -544,22 +577,23 @@ a provider's model offered under two canonical names, a bucket with no tier or a
 one, a tier naming a model the catalog does not list, and a model named twice in one
 bucket, with `ModelCatalogError`; the key `model_catalog` holds catalog versions only.
 The catalog simpl_core ships is
-`src/simpl_core/agent_framework/model_routing/model_catalog.yaml` (version 5: the models
+`src/simpl_core/agent_framework/model_routing/model_catalog.yaml` (version 6: the models
 outreach names, `deepseek-v4.1-flash` on DeepSeek and on OpenRouter as
-`deepseek/deepseek-v4.1-flash-1017`, `glm-5.3-flash` and `glm-5.3` on OpenRouter,
+`deepseek/deepseek-v4.1-flash-1214`, `glm-5.3-flash` and `glm-5.3` on OpenRouter,
 `gpt-6.1-sol`, `gpt-6-luna` and `gpt-6.1-terra` on OpenAI and OpenRouter, `gpt-6-luna-pro`
 on OpenRouter, Cheaper Inference ids blank,
-first-party ZDR unset, every precision from fp4 up routable and int4 only for an agent
+DeepSeek's own API marked not ZDR and no other first-party ZDR set, every precision from fp4 up routable and int4 only for an agent
 cleared for it, and the buckets above). Its latest seed,
-`migrations/20261218_seed_model_catalog_5.sql`, registers version 5
-with parent 4 and activates it only while version 4 is the active one (version 4 is
+`migrations/20261222_seed_model_catalog_6.sql`, registers version 6
+with parent 5 and activates it only while version 5 is the active one (version 5 is
+`migrations/20261218_seed_model_catalog_5.sql`, version 4
 `migrations/20261215_seed_model_catalog_4.sql`, version 3 step `seed_model_catalog_3` of
 `migrations/20261127_offering_listed_speed_and_model_catalog_3.sql`). A new version is a seed:
 
 ```bash
 simpl_core af_config_migrate --yaml src/simpl_core/agent_framework/model_routing/model_catalog.yaml \
   --dest migrations/ --config-key model_catalog --config-kind model_catalog \
-  --version 6 --parent 5 --prefix <migration number> --summary "..." --activate
+  --version 7 --parent 6 --prefix <migration number> --summary "..." --activate
 ```
 
 The adaptive LLM routing migration, `migrations/20261111_adaptive_llm_routing.sql`, holds every
@@ -583,7 +617,10 @@ The routing table is `llm_routing.offering` (table model
 endpoint of each OpenRouter chat or decision model an active policy names (a `typesafe`
 target included) or the active catalog offers, under the name the policy or catalog
 gives; an endpoint is ZDR when the gateway's ZDR list names it under that name or under
-the id the gateway answers it as (a dated snapshot answers as its model's id). It reads
+the id the gateway answers it as (a dated snapshot answers as its model's id). An endpoint
+that lists an output limit under 32,768 tokens (`listing_sync.MIN_OUTPUT_TOKENS`) is left
+out while the model has one that offers more, for every policy: it would cut a long answer
+off, and a cut-off text passes for a finished one. It reads
 with the account's OpenRouter key (`sync_openrouter_listing(db, api_key=...)`, else
 `OPENROUTER_API_KEY`; without one it logs `listing_without_key` and reads keyless):
 OpenRouter then lists only the endpoints the account's data policy allows, and fills each
@@ -611,17 +648,20 @@ memory (reloaded in the background at most once a minute) and hands them to simp
 and calls `await routing.aclose()` before it exits, while `db` is still open. A host
 that does not, or a model the table does not list, falls back to the target's own
 closed list (`only`, or `order` with `allow_fallbacks: false`), else to the gateway.
-A process with no offering source that runs an agent whose policy names a canonical model
-or a bucket (`needs_routing_table(policy)`) gets the same install on the Loader's database
-the first time, before the agent is built (`ensure_routing_table(db)`, called by
-`execute_agent` and `execute_agent_stream`; concurrent first calls share one install), so
-simpl_flow's flows and strategy runs can run such policies; a host's own install is left
+A process with no offering source that runs an agent whose policy has a target on internal
+routing, or names a canonical model or a bucket (`needs_routing_table(policy)`), gets the
+same install on the Loader's database the first time, before the agent is built
+(`prepare_routing(db, policy)`, called by `execute_agent`, `execute_agent_stream` and the
+Sales Domain's `run_capability`, and by any host that builds a model from a policy itself;
+concurrent first calls share one install and wait up to 10 s for its first load), so
+simpl_flow's flows and strategy runs route such policies; a host's own install is left
 alone. When the database an install made this way was made on has been shut down, the
 next such agent installs it again on its own Loader database and drains the old
 recorders, logging what they held as lost. Nothing drains an install made this way at
 exit: the outcomes and routes counted since the recorders' last flush (30 s) are lost,
 so a host that needs them installs and closes the table itself.
-Such an agent, called or streamed, also waits up to 30 s
+An agent whose policy names a canonical model or a bucket (`needs_model_catalog(policy)`),
+called or streamed, also waits up to 30 s
 (`DEFAULT_CATALOG_WAIT_SECONDS`) for the installed routing table to load the model
 catalog, whoever installed it, before it is built (`wait_for_model_catalog()`): the
 first calls of a new process wait for the first load instead of having every catalog
@@ -11943,7 +11983,7 @@ python -m simpl_core experiment_campaign path/to/recipe.yaml --rounds 4 \
   --dest migrations/ --config-key experiment_campaign_root --version <n> --parent <n-1>
   --prefix <migration number> --summary "..." --activate` (`--parent 0` for the first), then
   a person applies the seed. Until a version is active, the command fails with `LookupError`.
-  The document's entries are at version 3.
+  The document's prompt is at version 3 and its agent at version 4.
 
 ## What this library does NOT do
 
