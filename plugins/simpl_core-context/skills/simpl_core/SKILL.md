@@ -4189,11 +4189,12 @@ url = query_url(result.query) if result.query else None   # result.country when 
 # For the first two, link_from_answer would take a town that does not bear the name.
 if LocationRule.COUNTRY_AS_TOWN in result.rules:        # a town field, "Italy"
     link = link_from_country_answer(answer, result.query.text, result.fallback)
-elif LocationRule.SUBDIVISION_AS_TOWN in result.rules:  # a free text, "Lombardia"
+elif LocationRule.SUBDIVISION_AS_TOWN in result.rules:  # "Lombardia"; "Berlin" in DE-BE
     link = link_from_region_answer(answer, result.query.text, result.fallback)
 else:
     link = link_from_answer(answer, result.query.text, result.query.level, result.fallback)
 # link.result or link.code, and link.verdict: is, or several for same-name towns
+# When that gives nothing, result.simpler is the mention to run through the same steps.
 answer_fits_parent(answer[0]["address"], parent)     # False under another province
 town_search_url(answer[0]["address"])                # a street's or shop's town, searched
 ```
@@ -4212,7 +4213,10 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   no extra request. A free text that is only a subdivision name ("Milano", "Lombardia")
   is searched as a town by its plain text, with the subdivision as fallback
   (`link_from_region_answer`: the town only when it bears the name and lies inside, so
-  "Virginia" is not Virginia Beach). A town field that is only the name of its country (the
+  "Virginia" is not Virginia Beach, or is a city or a town beside it in the same first-level
+  subdivision: Derby lies in Derbyshire, not in the council GB-DER). So is a town field
+  named like its own parent ("Berlin" under DE-BE, "New York, NY"): with the state in its
+  search, Berlin gives Neukölln. A town field that is only the name of its country (the
   company's, or the one named after the text), in any form `country_alpha2` reads
   ("Italy", "Italia", "USA"), has the country as fallback, and only a `city` or a `town`
   that bears the name wins over it (`link_from_country_answer`, `CITY_KINDS`):
@@ -4229,13 +4233,27 @@ town_search_url(answer[0]["address"])                # a street's or shop's town
   field. An area named around a town ("San Francisco Bay Area", "Greater Boston",
   "Detroit Metro Area": grammar, no list) keeps its search, with the parent it names
   ("Bay Area, California" -> US-CA), else the company's country, as fallback, so "Greater
-  London" keeps London. In a free text, a country written twice
+  London" keeps London. A town field that is only "Tampa Bay", "Silicon Valley" or "…
+  Metroplex" is read so too, not an address in "Moreno Valley". In a free text, a country written twice
   ("Luxembourg, Luxembourg") is searched, not answered.
 - `RulesResult.no_place`: the text names no place ("Remote", "Global", ".", "Remote, USA":
-  31 words in `location_rules`, or no letter or digit), so there is no query; the lane
+  "Europe": 39 words in `location_rules`, or no letter or digit), so there is no query; the lane
   makes it `not_an_entity`. With a subdivision beside it ("Remote, Oregon") it is a town.
 - "Washington DC" after another part is the town and its district's code: "Washington,
   Washington DC" is asked as "Washington" in US-DC, a street before it stays.
+- A free text that writes its town twice ("Acme Ltd, Leeds, Leeds") is searched as that
+  town, with the state beside it as parent. A region written twice is the town of its name
+  after a company's name ("Acme, New York, New York"), the region after an address. "Cedex" and its number are dropped. A postcode alone in a town field is searched
+  as a free text. What a town field writes in brackets stays in its search ("Homberg
+  (Efze)"), but a subdivision's code or a word that names no place.
+- `RulesResult.simpler`: the mention to read again, by the same rules, when the search
+  finds nothing, or None. A town field without its brackets, then its first part
+  ("Bischberg, Oberfranken"); a company's free text by its last part, its town ("PO Box 1,
+  Leeds"), or by the region the text names when only a street is left before it ("1 Example
+  Street, Bologna", not "…, BO"); then without what only some sources write around a town
+  ("Gemeente Tilburg", "Dublin 2", "5000 Odense C", "Dallas/Fort Worth", "Mc Lean":
+  `_AROUND_A_TOWN`). Never before a search for that name as written, so "Kansas City" and
+  "Praha 4" keep their names, also at the end of an address.
 - Subdivision names are pycountry's local ones ("Lombardia"), read in each form pycountry
   writes ("Barcelona [Barcelona]", "Madrid, Comunidad de" as "Comunidad de Madrid"): an
   English name ("Milan, Lombardy") is not read. Nominatim is asked with the clean name.
@@ -4427,8 +4445,8 @@ from simpl_core.services.geo.location_lane import LocationLane, MECHANISMS, SEGM
 lane = LocationLane(db, store)            # sweeps' positions in resolution.relay_cursor
                                           # max_asked=300_000: the cap on asked mentions
 run = await lane.run(now=now, run_id=run_id)
-run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, asked,
-            # answered, failed, broken, expired, waiting, held, unranked, same_links,
+run.line()  # copied, night_copy_done, seed_links, picked, states, resolved by step,
+            # asked, answered, failed, broken, expired, waiting, held, unranked, same_links,
             # id_conflicts, projected, ancestors_checked, ancestors_changed,
             # answers_stored, busy
 ```
@@ -4437,8 +4455,24 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   staging dataset (`lanes.StagedLocationLinks`, `er_location_links_staging`), which the
   compactor folds with the case shards'. No cases and no change feed for locations.
 - Each step has its own switch, segment `location`, off until moved on (no shadow):
-  `location.copy`, `.placeholders`, `.identifiers`, `.rules`, `.known_answers`, `.ask`,
-  `.answers`, `.second_search`, `.place`, `.ancestors` (`MECHANISMS`).
+  `location.copy`, `.placeholders`, `.identifiers`, `.headquarters`, `.rules`,
+  `.known_answers`, `.ask`, `.answers`, `.second_search`, `.place`, `.ancestors`
+  (`MECHANISMS`).
+- `.headquarters` (`services/geo/headquarters.py`, which holds the rules and their numbers):
+  a copied mention of a US town with no `parent_code` takes the state its companies'
+  LinkedIn headquarters agree on (`sales.company_crustdata.headquarters`, the first 20
+  companies whose `location_id` is the mention's id), when it is picked and before the
+  rules step. It is written to `parent_code`, and `trace` says `parent_by: headquarters`;
+  `states` in the run line counts them. Turn it on before `.ask`: a mention asked with no
+  state is not asked again for one. A US state's own name ("Delaware") takes none, nor a
+  region pick (below): LinkedIn offers a namesake town to a company that typed its state.
+  When no search with that state finds a town, the mention is read again without it, the
+  plain search first (behind `.second_search`): if that answers, `parent_code` is cleared
+  and `trace` keeps `dropped_state`, so no later pass gives it again; if it finds nothing
+  either, the mention links to the state. A source's or the text's own parent wins and is
+  never dropped, and a writer's mention (no `raw_text`) gets none here: its writer passes
+  the parent, for which `headquarters_state(town, country, [headquarters])` reads one
+  company's.
 - `.identifiers` reads the mention's `key` first: when `geo.location_keys` holds it
   (`location_projection.location_of_key`), the mention is that location with no search,
   whatever its text, and `trace` says `step: identifiers` and the `key`. A mention of
@@ -4458,8 +4492,13 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   copy's row to check its source, so it is cheap only while they are few (the night copy
   ranks right after copying). One outstanding search per mention: `query_url` with
   `status = 'asked'`, exactly as `query_url()`, `town_search_url()` or
-  `city_search_url()` built it (the fleet's key), written over by a street's town search
-  or a suburb's city search; `trace` keeps `searches`. A no-match fails the mention,
+  `city_search_url()` built it (the fleet's key), written over by a street's town search,
+  a simpler text's search or a suburb's city search; `trace` keeps `searches`.
+- A search that finds nothing is followed by the one for `RulesResult.simpler`, while
+  there is one (switch `.second_search`: with it off the mention waits). When none finds a
+  town, the mention links to the deepest level an answer's address names, else to the
+  parent the text or its source names ("Lees Summit, Missouri" is in Missouri), and is
+  settled so. With neither it is a no-match: that fails the mention,
   asked again 30 days after the answer that decided it was fetched (not after the lane read
   it), so mentions sharing a search are due together and one fetch serves them; 3 searches
   at most, each counted once, a known answer's included. A due retry is `asked` with its
@@ -4469,13 +4508,17 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   counts for it again. The night copy's backlog (source `copy`) is asked only once it has
   its rank (the fleet seeds an unranked asked mention as new), a known answer's second
   search included. The lane's own copies are new mentions.
-- A copied mention left `several` by its first search ("Dover" in the US) takes the town
-  its old `geolocation.locations` row confirms (`services/geo/old_place.py`, which says
-  when to delete it): the old place's `display_name` must hold the town with every level
-  the answer gives it, after a street or building the old text (`raw_text`) wrote. The
-  verdict is `is`, and `trace` says `picked_by: old_row` and the `old_place`. An old text
-  that is only the town is no evidence, and a mention with no `raw_text` (a new one) reads
-  no old row. One read by primary key for each such mention.
+- A copied mention left `several` by its first search ("Exampleton" in Italy) takes the
+  town of the answer in the region its companies' headquarters agree on, in any country
+  (`town_in_headquarters_region`, behind `.headquarters`); `trace` says `picked_by:
+  headquarters` and the `region`. One read of its companies, and no new search.
+- When they pick none, it takes the town its old `geolocation.locations` row confirms
+  (`services/geo/old_place.py`, which says when to delete it): the old place's
+  `display_name` must hold the town with every level the answer gives it, after a street
+  or building the old text (`raw_text`) wrote. The verdict is `is`, and `trace` says
+  `picked_by: old_row` and the `old_place`. An old text that is only the town is no
+  evidence, and a mention with no `raw_text` (a new one) reads no old row. One read by
+  primary key for each such mention.
 - The answers read (`location.answers`): the asked mentions whose search has an answer
   that counts, at most a batch, in `query_url, id` order, each looking its own answer up
   by its URL (a lateral subquery, `limit 1`) on `location_mentions_asked_query_url_idx`
@@ -4499,7 +4542,8 @@ run.line()  # copied, night_copy_done, seed_links, picked, resolved by step, ask
   most the cap less that count, in the queue's order; the rest are held: left as they
   were (waiting, or failed and due), no attempt counted, asked by a later pass once the
   count drops (answers, or asks that gave up). A mention already asked is counted, so
-  its second search (a street's town search, a suburb's city search) is never held.
+  its next search (a street's town search, a simpler text's, a suburb's city search) is
+  never held.
   `held` in the run line, also counted in `waiting`. While the cap holds, the held
   mentions fill the queue's head every pass, so those behind them wait too.
 - A mention that raises while it is read, asked, placed or answered does not stop the
