@@ -6053,8 +6053,11 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   waits for the seller's answer, waits; `lookup_unanswered` (an email step's address lookup
   found no answer) and `bought_drafts_waiting` (the identity leaves too many drafts to bought
   addresses unapproved) wait; an email step whose address lookup runs has no receipt and reads
-  as not stopped; `branch_not_live` waits, and the emitter's next reconcile
-  withdraws the directive); a second stop of the same unit, person and move for the same reason inside the
+  as not stopped; `branch_not_live`, a step that woke after a newer plan version ended its
+  branch and before the emitter moved its directive, waits and a step's run ignores it: the
+  emitter's next reconcile withdraws the directive, or, when the newer version carries the
+  branch on, opens the step again on a new directive (`step_receipts.never_checked`, log
+  `strategy.step_opened_again`, ENG-1625)); a second stop of the same unit, person and move for the same reason inside the
   review window waits for the review (`StepReceipts.refused_before`); a `rule:<function>`
   reason, or a written row a SQL rule cancelled, is reported naming the rule (a second
   cancel by the same rule for the same unit, person and move inside the review window
