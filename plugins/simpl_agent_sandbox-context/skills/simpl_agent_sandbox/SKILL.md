@@ -199,9 +199,16 @@ result.answer.text  # UntrustedText: the sub-agent read pages nobody checked
   `navigate` (public http(s) URLs only), `download` (only with `allow_downloads`), `wait`,
   `done`; never page script or raw CDP.
 - **Model calls** go through simpl_ia's `StructuredLLMClient`, built from a typed
-  `ModelPolicy` plus a credential binding (`deepseek_client`, default `deepseek-flash`),
+  `ModelPolicy` plus credential bindings (`deepseek_client`, default `deepseek-flash`),
   and run inside an `LLMAccountingScope(process_name=..., agent_run_id=...)`, so every
   request leaves a simpl_tracker receipt. Pass your own `SubAgentModel` to swap models.
+- **A second provider**: `deepseek_client(key, openrouter_api_key=...)` sends a turn that
+  DeepSeek refuses, fails or leaves without a first chunk for 30 s to DeepSeek V4.1 Flash
+  on OpenRouter (`deepseek/deepseek-v4.1-flash-1214`), up to three tries, only on upstreams
+  that keep no data. Load simpl_core's routing table in the host (`ensure_routing_table`)
+  so that each try goes to another upstream, cheapest first; without it OpenRouter picks.
+  The turn's own timeout still bounds the two together. Without the key a turn DeepSeek
+  does not answer ends the task as `model_failed`.
 - **Caps** (`TaskBudget`): steps (default 30, at most 60), wall clock (default 600 s;
   the sandbox lives exactly this long, D5), a timeout on every model call and command,
   and output files per file, in total and by count. A file over a cap stays in the
@@ -385,7 +392,9 @@ from simpl_agent_sandbox.host import (
 )
 
 host = SandboxToolHost(  # once, at startup
-    sub_agent_model=structured_client_sub_agents(deepseek_client(key)),
+    sub_agent_model=structured_client_sub_agents(
+        deepseek_client(key, openrouter_api_key=openrouter_key)  # the second key is optional
+    ),
     file_store=store,  # SandboxFileStore protocol; None: no inputs, outputs not kept
     on_usage=record_usage,  # SandboxUsageReport -> simpl_tracker; None: a tracking gap
     on_ask=stage_ask,  # async (whole ask) -> staged id | None; only for form submits
