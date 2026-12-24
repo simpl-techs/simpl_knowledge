@@ -1,3 +1,4 @@
+- `2026-12-24` sync `simpl-techs/simpl_core` @ `8c0ecdd` → `simpl_core-context` **v1.0.529**
 - `2026-12-24` sync `simpl-techs/simpl_core` @ `749d811` → `simpl_core-context` **v1.0.528**
 - `2026-12-24` sync `simpl-techs/simpl_core` @ `aaf751e` → `simpl_core-context` **v1.0.527**
 - `2026-12-24` sync `simpl-techs/simpl_api` @ `0b5da76` → `simpl_api-context` **v1.0.539**
