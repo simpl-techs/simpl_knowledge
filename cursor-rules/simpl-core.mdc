@@ -5339,6 +5339,14 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     someone there is connected and that seat's approvals are in order. A reply, an acceptance
     and a referral always pass (`models.strategy.review.URGENT_REASONS`); for three days after a
     referral that company is planned as without the rule (`repositories.strategy.review.referred`).
+  - *Whether each seller works, waits or is stopped* (`services.strategy.seller_state`,
+    ENG-1565; migration `20261224120000`, before or after this core): each planning run writes
+    `sales.seller_operating_state` (one row per customer and seller, at most every 15 minutes)
+    and `sales.seller_state_change`. **Nothing acts on it yet**: the rule on full seats decides
+    as before. A reader uses `linkedin_stop`, `email_stop`, `new_invitations` and `new_emails`,
+    never the name in `status`. Staff write `sales.seller_manual_stop` and
+    `sales.seller_mailbox_request`. No seller is stopped for a missing mailbox until
+    `mailbox_required` is read from a record of who was told of the terms that ask for it.
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
     advisory lock and counts the first plans written today and those a claim holds, adds the
