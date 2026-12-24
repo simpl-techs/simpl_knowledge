@@ -5354,6 +5354,13 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     while no seller of their ICP has room; a planned one waits only while its seller is fully
     stopped or off, and then nothing of it expires (`services.strategy.frozen_plans`). Steps
     that did not go out: `services.strategy.blocked_steps`.
+  - *A branch's reserve* (`services.strategy.reserve`, migration `20261224210000`, applied
+    before any service runs this core), for those customers while `pool_scope.uses_reserve` is
+    on: a planner sets `BranchDraft.reserve`, a whole branch on another channel or person,
+    and the dossier says nothing of today's room (`invitations_left_today`,
+    `invitations_queued` and `first_emails_left_today` are `None`). The reserve takes the
+    branch's place with no model call when its channel is closed or stopped (subscriptions
+    only) or its first step cannot reach the person; one the check refuses is dropped.
   - *The gate*: each planning run reads every budget once (`planning_run.fill_pools`); at
     each claim, `capacity.first_plans_spent` takes the `strategy.first_plan_claims`
     advisory lock and counts the first plans written today and those a claim holds, adds the
