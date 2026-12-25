@@ -5346,6 +5346,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `new_invitations` and `new_emails`, never the name in `status`. Staff write
     `sales.seller_manual_stop` and `sales.seller_mailbox_request`. A seller is stopped for a
     missing mailbox only where the customer has a row in `sales.customer_mailbox_terms_notice`.
+    A seller taken off a target and given one again is no new seller: their days are counted
+    from the first `seller_state_change` for that customer.
   - *Customers that follow it* (`services.strategy.state_stops`, migration `20261224190000`,
     applied **before** any service runs this core): `pool_scope.follows_seller_state`, off by
     default; `seller_state_switch.switch_on` and `switch_off` change it. While on, the rule on
