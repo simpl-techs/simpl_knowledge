@@ -5352,8 +5352,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `sales_view.seller_stop_in_force`: no row, nothing stops the seller. New companies wait
     while no seller of their ICP has room; a planned one waits only while its seller is fully
     stopped or off, and then nothing of it expires (`services.strategy.frozen_plans`). The
-    plan of someone who works no ICP any more waits while every seller of its ICP is, unless
-    its person wrote back to them. Steps
+    plan of someone who does not work the company's ICP any more (gone, or moved to another)
+    waits while every seller of that ICP is, unless its person wrote back to them, on the
+    connection or only in the thread (`CompanyReads.people_talked_to_at`). Steps
     that did not go out: `services.strategy.blocked_steps`.
   - *A branch's reserve* (`services.strategy.reserve`, migration `20261224210000`, applied
     before any service runs this core), for those customers while `pool_scope.uses_reserve` is
