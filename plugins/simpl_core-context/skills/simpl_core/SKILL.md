@@ -6048,7 +6048,7 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   - *The queue*: row proposals are ranked by the open units whose stored facts (their
     newest turn's dossier) satisfy the condition (`proposal_rank.rank_proposals`, job
     `jobs.rank_proposals`), never by raises; across customers only counts and the condition
-    are shared. Proposals with no condition are listed unranked. Kinds `lesson` (code, from
+    are shared. The facts are read `UNITS_AT_A_TIME` units a query. Proposals with no condition are listed unranked. Kinds `lesson` (code, from
     closed attempts: `lessons.write_lessons`, in `run_learning`), `skill` (a prompt
     skill's text, filed by a person) and `finding_kind` (a kind of finding for the
     extractor, seeded) are never filed by a turn; the last two are shared, with no
