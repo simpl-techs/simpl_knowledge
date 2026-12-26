@@ -5764,7 +5764,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   `request_user_feedback` row in `PENDING_APPROVAL` on any of the customer's connections to
   them, not stamped `payload.plan_step`), no message, email or invitation to them is legal,
   so the emitter holds such a step until the seller answers; a play on them stays legal. A
-  card a plan step's walk wrote (stamped) is that step's row and holds nobody. An email
+  card a plan step's walk wrote (stamped) is that step's row and holds nobody while the
+  step's directive is live. An email
   to a person is legal only while an identity acting on them (their live branch's, else
   any) has an address it may use or can have one looked up
   (`reach.unreachable_by_email`, with the walk's purchase gates `reach.lookup_refused`:
@@ -6297,10 +6298,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     standard); a call, referral, reply or decline keep the thread. An answer to a lead who
     wrote (`message_type` `response`) is never cancelled there: it waits for the seller's
     approval, or goes out if a person had approved it, and one only auto-approval queued goes
-    back to waiting for approval (`cancel_pending_for_directive(keep_replies=True)`).
+    back to waiting for approval (`cancel_pending_for_directive(keep_replies=True)`). A
+    question to the seller (`request_human_review`) about a lead who wrote or took a call
+    (`message_type` `response` or `follow_on`, `question_about_engaged_lead`) stays too until
+    the seller answers it (`keep_questions`), unless the connection goes back to Monitoring,
+    where the walk carries out no answer. Once its directive is over, replaced by a changed
+    plan included, it holds every new message to the person (`person.card_pending`,
+    `pending_work.open_card`), as a card no step wrote does.
   - Shadow (`emits_directives` false) withdraws live directives.
   - An opt-out or a refusal ends the person's live directives on every identity, and gives
-    back the other identities' threads with their queued rows cancelled.
+    back the other identities' threads with their queued rows cancelled, what earlier ended
+    directives left with those sellers included
+    (`DirectiveDelivery.cancel_left_with_sellers`).
   - Pattern support counts the customer's `directive` outcomes per branch pattern (every
     row is a full window); a branch planned in shadow, refused or timed out is no try.
   - Reconcile takes the least recently reconciled companies first
