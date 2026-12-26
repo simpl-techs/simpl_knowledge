@@ -6294,7 +6294,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     written under it or the directives it superseded (`OutreachDirectiveRepository.chain_ids`:
     a row keeps the id of the one it was written under), and gives a claimed connection back, unless the person engaged on the thread since the
     chain opened (`ENGAGEMENT_FACTS`: then only its wakes go and the walk answers as
-    standard); a call, referral, reply or decline keep the thread.
+    standard); a call, referral, reply or decline keep the thread. An answer to a lead who
+    wrote (`message_type` `response`) is never cancelled there: it waits for the seller's
+    approval, or goes out if a person had approved it, and one only auto-approval queued goes
+    back to waiting for approval (`cancel_pending_for_directive(keep_replies=True)`).
   - Shadow (`emits_directives` false) withdraws live directives.
   - An opt-out or a refusal ends the person's live directives on every identity, and gives
     back the other identities' threads with their queued rows cancelled.
