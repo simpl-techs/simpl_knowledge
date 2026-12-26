@@ -6110,11 +6110,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   nothing (`ROW_STOP_REVIEWS`); a seller's edit changes the text, not the move. The row
   followed is the newest on the connection stamped with the step's receipt
   (`payload.plan_step.receipt_key`; `outreach_directive.followed_row`), so a send resumed
-  from a delivery card is the step's message. A card (`request_user_feedback`) is never the
-  move (`step_receipt.card_fate`): it waits while unanswered (the dossier's `row` says
+  from a delivery card is the step's message. A card (`request_human_review`,
+  `request_user_feedback`) is never the move (`step_receipt.card_fate`): it waits while unanswered (the dossier's `row` says
   `waiting_for_delivery` or `waiting_for_answer`); a delivery card answered with an address
   or a channel waits for its resumed send; skipped it ends `skipped` (`delivery_skipped`),
-  any other answer `answered`, unanswered at the window's end `unsent`
+  any other answer `answered` (the envelope's `reason` is the option, `answer` what the
+  seller typed, else the button's label), unanswered at the window's end `unsent`
   (`delivery_unanswered`, `delivery_not_resumed`, `card_unanswered`). The play's
   attempt and an invite's timer open from `executed_at` (only before
   `sales_outreach.step_receipt` exists does a branch open from its first directive's
