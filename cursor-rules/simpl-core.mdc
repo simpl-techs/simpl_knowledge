@@ -5583,6 +5583,18 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   left `claimed` is ended `passing:abandoned` by the company's next turn
   (`people_searches.end_abandoned`). Each read in the dossier says when its roles may be read
   again (`PeopleReadView.covers_until`, `people_reads.covered_until`; `None` while it runs).
+  A name or role asked again in the turn while that record is still open answers `searched`
+  with the reason `passing:still_open`.
+  For a person a lead named, the intake job asks for the search again
+  (`services.strategy.referral_searches`): when the search of their name did not run to its end
+  (`passing:<code>`, no seat, the turn's searches spent), the referral's envelope is admitted
+  once more while the referral has a free place and a seat of the customer is online, at most
+  once a day per company and `MAX_RETRIES` (3) times per referral. A search that ran and found
+  nobody is not repeated, nor one LinkedIn refused. `ReferralSearches(session).of(event_ids,
+  now=...)` says, per `lead.referral.named` event and by the name the lead gave, how each search
+  ended (`SearchEnd`: `found`, `not_found`, `to_retry`, `given_up`) and when; a name not in it
+  was never searched. `to_retry` does not look at the referral's place: a person already
+  planned for wins.
   Search batch helpers shared with autopilot: `services.linkedin_proxy.search_batches`.
 - **A connected person is read before outreach; nobody else is** (`services.strategy.profile_reads`, migration
   `20261130120600_strategy_planner_and_agent_framework.sql` for the wait): the research API reads a
@@ -6049,7 +6061,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     after day 30 is kept.
   - *Budget*: the first-plan budget holds back only a unit's first plan, at its claim
     (above); a reply, an acceptance and every envelope of a planned unit are never held.
-  - *Job*: `jobs.run_intake(db, now=...)` runs the signal pass, then the invitation timers.
+  - *Job*: `jobs.run_intake(db, now=...)` runs the signal pass, then the invitation timers,
+    the pending commands and the referral searches to run again
+    (`IntakeTotals.referral_searches_retried`).
 - **Learned changes a person approves** (`services.strategy.learned_changes`,
   `learned_change_reads`, `change_content`, `replay_gate`, `proposal_rank`, `lessons`;
   models in `models.strategy.change`; migration `20261130120600_strategy_planner_and_agent_framework.sql`):
