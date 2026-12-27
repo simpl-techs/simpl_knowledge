@@ -5754,7 +5754,10 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   were last asked and the play last opened on them are facts, `person.last_ask.*` and
   `person.last_play.*`). The people cap is a limit on the plan as a whole: the set carries
   `new_people_left` and `new_people`, and the check refuses a plan naming more new people
-  (`people_cap_exceeded`). `PlanWriter.legal_set(...)` reads it, the dossier
+  (`people_cap_exceeded`). Somebody a person at the company named to the customer takes no
+  place of it (`services.strategy.referrals`): `referral_places` counts the referrals nobody
+  has been written to about yet, and one branch per place that cites the referral is outside
+  the cap. `PlanWriter.legal_set(...)` reads it, the dossier
   carries it (`PlanningDossier.legal_set`, stored with the run record), and the plan
   check refuses a planner plan whose branch names no legal key or another one
   (`action_not_legal`, `action_mismatch`); closing and resting go through
