@@ -5913,7 +5913,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     `PlanningTurnInput.tools_offered`; a reply turn, and a scheduled turn answering a reply
     or an acceptance, passes `tools=None`, and the port must then offer no tool. The tools
     (`PLANNER_TOOL_IDS`, registered in the agent framework's `ToolRegistry` on import of
-    `planner_requests`): `strategy_person`, `strategy_thread`, `strategy_findings`,
+    `planner_requests`): `strategy_person`, `strategy_thread` (its `named` lists whom the
+    person named in each referral, by the fact's ref: a colleague given only by their address
+    reads `[email]` in the message), `strategy_findings`,
     `strategy_history`, `strategy_playbook` (kind checked, today `inbound`, the customer's
     `integration.ingestion_playbook` sections), which spend nothing, and
     `strategy_request_read` (profile reads of people, never research),
