@@ -5260,7 +5260,12 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   sales, a company import's row there (`user_lead_connection.origin` `Dummy Imported` or
   `Admin Dummy Imported`) is at Monitoring or Not In Target (also how staff pause a
   company: `Company import (already_mine) by support`), or every person there is at Not
-  In Target. Monitoring on people alone is no pause. `PoolEntryService.admit` answers
+  In Target. Monitoring on people alone is no pause. `is_kept_by_customer(session, *,
+  customer_id, company_id)` answers whether the company is the customer's own to work, so a
+  colleague a lead names there is not filed, searched for or written to by the walk: every
+  reason but the last, a company on its CRM's do-not-contact list
+  (`integration.crm_blocklist_entry`), and the last reason when a person put the placeholder,
+  or every contact, at Not In Target, not when SimpL put them out. `PoolEntryService.admit` answers
   `AdmitStatus.SET_ASIDE`, the refill's reads skip the company, and
   `connection_handover.hand_over_connection` admits nothing there, whatever woke the walk,
   and says whether the walk goes on (decided 2026-12-18): SimpL starts nothing at such a
