@@ -5259,7 +5259,7 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   sales, a company import's row there (`user_lead_connection.origin` `Dummy Imported` or
   `Admin Dummy Imported`) is at Monitoring or Not In Target (also how staff pause a
   company: `Company import (already_mine) by support`), or every person there is at Not
-  In Target. Monitoring on people alone is no pause. `is_kept_by_customer(session, *,
+  In Target, or nobody is there yet and the CRM lists the company as do-not-contact. Monitoring on people alone is no pause. `is_kept_by_customer(session, *,
   customer_id, company_id)` answers whether the company is the customer's own to work, so a
   colleague a lead names there is not filed, searched for or written to by the walk: every
   reason but the last, a company on its CRM's do-not-contact list
@@ -5283,7 +5283,22 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   the post-meeting tag, so the caller passes the triggers' `trigger_data`), it answers
   `SET_ASIDE_ANSWER`: the caller walks as now, so a
   conversation the person opened gets its answer, its follow-ups and the callback they
-  asked for. A unit already open stays open.
+  asked for. *Where the customer also keeps the company for itself* (`why_kept`; Raff,
+  2026-12-29), the first kind of wake answers `SET_ASIDE_ANSWER` only while what the person
+  last did waits for an answer (within 72 h, nothing of ours sent since) or on the date they
+  asked for (`deferral_kind: scheduled_callback`): SimpL follows up with nobody there.
+  - *A unit already open stops* when the customer keeps the company
+    (`services.strategy.kept_companies.stop_if_kept`; Raff, 2026-12-29) and the pool would
+    refuse it now: the emitter, before it opens a step, and a scheduled turn, before the
+    planner is asked (`TurnOutcome.NOT_IN_POOL`), end every live branch (`plan_withdrawn`,
+    `ReconcileResult.kept`) and close the unit with `why_kept`'s reason (`customer`;
+    `manual` for a Non sales contact or a company imported as theirs; `not_in_target`),
+    every message and invitation queued on its connections cancelled but the answers. While
+    somebody who wrote waits for an answer (`CompanyReads.answer_writers(unanswered=True)`,
+    `StrategyReviewRepository.answers_someone`) only that answer's branch stays, a turn
+    searches, researches and starts nothing, and the unit closes after it. Once closed, the
+    walk answers who writes, and writes on the date a person asked for: the unit's callbacks
+    become its follow-up checks. No migration, nothing to call.
 - **An ICP the customer switched off (`sales.icp.is_active` false) pauses its companies**
   (`repositories.strategy.pool.SWITCHED_OFF_ICPS`, `PAUSED_UNITS`): SimpL starts nothing for
   it, still answers who wrote, and goes on once it is on again. No migration, nothing to
@@ -6317,8 +6332,9 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
     standard was working it). Ending for a reason that is not the person's
     (`directive_delivery.RELEASING_REASONS`) cancels the directive's wakes and the queued rows
     written under it or the directives it superseded (`OutreachDirectiveRepository.chain_ids`:
-    a row keeps the id of the one it was written under), and gives a claimed connection back, unless the person engaged on the thread since the
-    chain opened (`ENGAGEMENT_FACTS`: then only its wakes go and the walk answers as
+    a row keeps the id of the one it was written under), and gives a claimed connection back
+    (one that moved past Messaged since stays where it was put), unless the person engaged on
+    the thread since the chain opened (`ENGAGEMENT_FACTS`: then only its wakes go and the walk answers as
     standard); a call, referral, reply or decline keep the thread. An answer to a lead who
     wrote (`message_type` `response`) is never cancelled there: it waits for the seller's
     approval, or goes out if a person had approved it, and one only auto-approval queued goes
