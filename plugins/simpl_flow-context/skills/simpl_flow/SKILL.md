@@ -718,7 +718,8 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   signals are monitoring signals and can bring it back as a fallback opportunity, never
   recycled. Next to a connection that vetoes the company (Non sales, Meeting Booked or
   beyond, lost) it is only watched. A company imported with a `Dummy Imported`
-  connection (an imported client list too) is watched, never proposed: its signals land
+  connection (an imported client list too) is watched, never proposed, except to an
+  imported list that names it (below): its signals land
   in `opportunity.icp_signal_monitor` (the watchlist), but it is never a new or
   `recycled_fallback` opportunity, so autopilot never gets it either.
 - A company where the team holds a Non sales connection (lead status 11: a person met
@@ -756,6 +757,17 @@ Only deploy when the user explicitly asks. For code changes, work under `src/sim
   pitches their colleagues (`connection_scope.came_in_inbound_sql`,
   `CameInInboundRepository` for signals; the run summary logs `came_in_inbound_count`).
   Signals are still scored, saved and watched.
+- A company on an active **imported list** (an ICP whose membership is a deterministic
+  `imported_list` filter asking for company ids, simpl_api's "work this list" import;
+  migration 253, `sales_view.imported_list_company`) is reserved for that list from the
+  day it is imported: the customer's other ICPs never propose it (new, monitoring,
+  recycled, match fallback; `connection_scope.reserved_for_another_list_sql`,
+  `ImportedListRepository` for signals; the run summary logs `reserved_by_list_count`).
+  The list itself works the companies the team had parked at Monitoring or Customer with a
+  placeholder connection when it was written, imported clients included, until it took them
+  (they entered the customer's company pool for it, or the autopilot decided on them); a
+  company parked after the list was written, a placeholder at any other stage or a real
+  person's claimed connection still holds it. The placeholders are never written.
 - Opportunity sources (`opportunity.icp_signal_opportunities.source_type`): `new_signal`,
   `recycled_fallback` (a company the customer already worked, proposed again; called
   `fallback_monitoring` before 2.5.69), `icp_match_fallback`, `manual`. With the
