@@ -5260,12 +5260,19 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   sales, a company import's row there (`user_lead_connection.origin` `Dummy Imported` or
   `Admin Dummy Imported`) is at Monitoring or Not In Target (also how staff pause a
   company: `Company import (already_mine) by support`), or every person there is at Not
-  In Target, or nobody is there yet and the CRM lists the company as do-not-contact. Monitoring on people alone is no pause. `is_kept_by_customer(session, *,
-  customer_id, company_id)` answers whether the company is the customer's own to work, so a
-  colleague a lead names there is not filed, searched for or written to by the walk: every
-  reason but the last, a company on its CRM's do-not-contact list
-  (`integration.crm_blocklist_entry`), and the last reason when a person put the placeholder,
-  or every contact, at Not In Target, not when SimpL put them out. `PoolEntryService.admit` answers
+  In Target, or nobody is there yet and the CRM lists the company as do-not-contact. The one
+  exception (ENG-1376): for a unit whose ICP is an active imported list
+  naming the company, the company's own row at Customer or Monitoring sets nothing aside,
+  unless the customer put it there, or signed it by an import, after the list was written;
+  the row stays, so what else reads it still sees a client. Monitoring on people alone is
+  no pause. `is_kept_by_customer(session, *, customer_id, company_id, icp_id=None)` answers
+  whether the company is the customer's own to work, so a colleague a lead names there is not
+  filed, searched for or written to by the walk: every reason but the last, a company on its
+  CRM's do-not-contact list (`integration.crm_blocklist_entry`), and the last reason when a
+  person put the placeholder, or every contact, at Not In Target, not when SimpL put them out.
+  Pass the ICP the work is for as `icp_id` (`why_kept` takes it too): the exception above
+  holds there as well, and without it every listed client counts as kept.
+  `PoolEntryService.admit` answers
   `AdmitStatus.SET_ASIDE`, the refill's reads skip the company, and
   `connection_handover.hand_over_connection` admits nothing there, whatever woke the walk,
   and says whether the walk goes on (decided 2026-12-18): SimpL starts nothing at such a
@@ -5290,7 +5297,8 @@ The strategy layer plans; the outreach walk does. They meet only in core tables
   asked for (`deferral_kind: scheduled_callback`): SimpL follows up with nobody there.
   - *A unit already open stops* when the customer keeps the company
     (`services.strategy.kept_companies.stop_if_kept`; Raff, 2026-12-29) and the pool would
-    refuse it now: the emitter, before it opens a step, and a scheduled turn, before the
+    refuse it now, both asked for the unit's ICP (a client on the seller's own list to contact
+    stays open for that list): the emitter, before it opens a step, and a scheduled turn, before the
     planner is asked (`TurnOutcome.NOT_IN_POOL`), end every live branch (`plan_withdrawn`,
     `ReconcileResult.kept`) and close the unit with `why_kept`'s reason (`customer`;
     `manual` for a Non sales contact or a company imported as theirs; `not_in_target`),
