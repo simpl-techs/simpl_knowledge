@@ -124,6 +124,7 @@ The colour does (`ready` shows it before the push, lanes' comment after it). Thi
 - **Keep the PR a draft while its code reads a column production does not have yet.** A rollout order in the description does not stop a person from merging, and in simpl_api the merge deploys at once: every request that reads the column then fails. Hand over the migration first, see the column in production's `information_schema.columns`, then run `gh pr ready`.
 - **Your person's word comes first.** They asked to see it, to keep it open, or for local work only: no label.
 - **After the merge** the change is live wherever a merge deploys (simpl_api, simpl_ops, simpl_sales, simpl_dashboard). Watch the deploy, check the changed behaviour there, and tell your person what merged and what you saw. Nobody else is looking.
+- **Before you blame a release for errors in Supabase's `postgres_logs`, group them by `parsed.user_name` and `parsed.application_name`.** The log mixes all clients of the database. `supabase_read_only_user` under `mgmt-api` is queries run by hand, `pg_cron` is scheduled jobs, `simpl-api-<revision>/…` is simpl_api. In one check after a release, 89 of 143 errors came from the read-only user.
 
 ## A broken main
 
