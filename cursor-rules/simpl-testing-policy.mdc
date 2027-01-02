@@ -53,11 +53,13 @@ def test_batch_events_flushes_at_limit():
 ## Deterministic tests
 
 - Control time with the `clock` fixture where available or `simpl_core.testing.FakeClock`. Advance it to test deadlines.
+- Run the tests of a rule that reads opening hours or weekdays at several moments of a week, a night and a weekend included. Move Python's clock and Postgres `now()` together, or the two disagree. A test written by day can fail every evening: one in simpl_core passed at 14:23 and failed at 20:23 with the same code.
 - Wait for a specific event or use `simpl_core.testing.wait_until` with an async check. A timeout bounds the wait. Avoid fixed sleeps and elapsed-time assertions.
 - When order is unspecified, compare sorted results or use a multiset to preserve duplicates. Parallel reads can finish in either order.
 - Rows made under a frozen clock, or in one transaction (`now()`), share the same time, and Postgres returns tied rows in any order. Never rely on time alone for their order: give each row its own time, or compare them sorted. When production needs the order, add a tie-breaker to the query. simpl_core's pytest setting `tied_rows_reversed` (off by default) makes most such tests fail every time, but it misses some queries, such as SQL written as text or a UNION, so a passing test is no proof.
 - Assert query results. Reserve Postgres plan assertions for dedicated tests with controlled data and statistics.
 - Restore shared rows, schema and roles in fixture teardown. Run migration tests on a disposable database copy.
+- When a time limit cuts off a local run started through a wrapper script, look for the process it left before you reuse its database: `ps -eo pid,ppid,etime,command | grep <script>`. The limit kills the wrapper only; its Python child lives on with parent 1 and writes into the recreated database, so the next run's results are false. Kill it, then recreate the database.
 - Use fixed IDs in text assertions and seed random input generators so failures reproduce.
 
 ## Test discipline (unit, integration and end-to-end)
